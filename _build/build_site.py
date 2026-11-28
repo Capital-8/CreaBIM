@@ -383,6 +383,7 @@ def home(rel):
         <h2>Design-first BIM, <span class="acc">modelled like Blender.</span></h2>
         <p class="lede">CreaBIM is modelled like Blender, made for architects. It offers direct modelling for design work, not only documentation: Edit mode for points, edges and faces, masses with modifiers, profiles, Divide, view areas and workspaces.</p>
         <p class="lede">Its own workflow, a clean interface, and a Blender modeller's instincts in a BIM tool.</p>
+        <p class="lede"><b>Creative BIM, Create BIM.</b> Shape freely; every shape is a real building element. <a href="guide/about.html">Why “CreaBIM” ›</a></p>
       </div>
     </div>
   </section>
