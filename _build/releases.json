@@ -1,5 +1,48 @@
 [
  {
+  "tag": "v1.2.1",
+  "name": "CreaBIM 1.2.1 \u00b7 2026-11-28",
+  "date": "2026-11-28",
+  "url": "https://github.com/chopinregis/CreaBIM/releases/tag/v1.2.1",
+  "assets": [
+   {
+    "name": "CreaBIM-1.2.1-2026-11-28-linux-x64.deb",
+    "size": 31367642,
+    "url": "https://github.com/chopinregis/CreaBIM/releases/download/v1.2.1/CreaBIM-1.2.1-2026-11-28-linux-x64.deb"
+   },
+   {
+    "name": "CreaBIM-1.2.1-2026-11-28-linux-x64.rpm",
+    "size": 39443084,
+    "url": "https://github.com/chopinregis/CreaBIM/releases/download/v1.2.1/CreaBIM-1.2.1-2026-11-28-linux-x64.rpm"
+   },
+   {
+    "name": "CreaBIM-1.2.1-2026-11-28-linux-x64.tar.gz",
+    "size": 39649163,
+    "url": "https://github.com/chopinregis/CreaBIM/releases/download/v1.2.1/CreaBIM-1.2.1-2026-11-28-linux-x64.tar.gz"
+   },
+   {
+    "name": "CreaBIM-1.2.1-2026-11-28-macos-universal.dmg",
+    "size": 77376196,
+    "url": "https://github.com/chopinregis/CreaBIM/releases/download/v1.2.1/CreaBIM-1.2.1-2026-11-28-macos-universal.dmg"
+   },
+   {
+    "name": "CreaBIM-1.2.1-2026-11-28-windows-x64-setup.exe",
+    "size": 29183757,
+    "url": "https://github.com/chopinregis/CreaBIM/releases/download/v1.2.1/CreaBIM-1.2.1-2026-11-28-windows-x64-setup.exe"
+   },
+   {
+    "name": "CreaBIM-1.2.1-2026-11-28-windows-x64.zip",
+    "size": 37558919,
+    "url": "https://github.com/chopinregis/CreaBIM/releases/download/v1.2.1/CreaBIM-1.2.1-2026-11-28-windows-x64.zip"
+   },
+   {
+    "name": "SHA256SUMS.txt",
+    "size": 649,
+    "url": "https://github.com/chopinregis/CreaBIM/releases/download/v1.2.1/SHA256SUMS.txt"
+   }
+  ]
+ },
+ {
   "tag": "v1.2.0",
   "name": "CreaBIM 1.2.0 \u00b7 2026-11-26",
   "date": "2026-11-26",
