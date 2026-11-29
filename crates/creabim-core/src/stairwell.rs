@@ -13,6 +13,7 @@ use crate::ops::Op;
 use crate::slab::Shaft;
 use crate::{Element, ElementId, ElementKind, Model, Transaction};
 use glam::{DVec2, DVec3};
+use std::sync::OnceLock;
 
 pub fn is_zero(v: &f64) -> bool {
     *v == 0.0
@@ -76,58 +77,135 @@ pub struct Over {
 /// higher than `z` (absolute), skipping slabs and roofs where `p` is in
 /// one of their holes or shafts.
 pub fn over(model: &Model, p: DVec2, z: f64) -> Option<Over> {
-    let mut low: Option<Over> = None;
-    let mut take = |under: f64, top: f64, id: ElementId| {
-        if under > z + 0.02 && low.is_none_or(|o| under < o.under) {
-            low = Some(Over { under, top, id });
-        }
-    };
-    for e in model.iter() {
-        match &e.kind {
+    let mut low = None;
+    for obstacle in obstacles(model) {
+        obstacle.check(model, p, z, &mut low);
+    }
+    low
+}
+
+enum Surface<'a> {
+    Slab {
+        under: f64,
+        top: f64,
+    },
+    Beam {
+        start: DVec3,
+        end: DVec3,
+        depth: f64,
+    },
+    Roof {
+        roof: &'a members::Roof,
+        base: f64,
+        faces: OnceLock<Vec<members::RoofFace>>,
+    },
+}
+
+struct Obstacle<'a> {
+    element: &'a Element,
+    outline: Vec<DVec2>,
+    min: DVec2,
+    max: DVec2,
+    // Some obstacles never meet a stair. For the others, compute the holes,
+    // including shafts through the slab or roof, just once across all workers.
+    holes: OnceLock<Vec<Vec<DVec2>>>,
+    surface: Surface<'a>,
+}
+
+fn obstacles(model: &Model) -> impl Iterator<Item = Obstacle<'_>> {
+    model.iter().filter_map(|element| {
+        let (outline, surface) = match &element.kind {
             ElementKind::Slab(s) => {
-                if !crate::polygon::contains(&s.outline(), p) {
-                    continue;
-                }
-                if crate::slab::holes_of(model, e)
-                    .iter()
-                    .any(|h| crate::polygon::contains(h, p))
-                {
-                    continue;
-                }
                 let top = s.top(model.level(s.level).map_or(0.0, |l| l.elevation));
-                take(top - s.thickness, top, e.id);
+                (
+                    s.outline(),
+                    Surface::Slab {
+                        under: top - s.thickness,
+                        top,
+                    },
+                )
             }
             ElementKind::Beam(b) => {
-                if !crate::polygon::contains(&b.outline(), p) {
-                    continue;
-                }
-                let (a, c) = b.axis(model);
-                let d = (c - a).truncate();
+                let (start, end) = b.axis(model);
+                (
+                    b.outline(),
+                    Surface::Beam {
+                        start,
+                        end,
+                        depth: b.depth,
+                    },
+                )
+            }
+            ElementKind::Roof(r) => (
+                r.eave_outline(),
+                Surface::Roof {
+                    roof: r,
+                    base: r.base(model),
+                    faces: OnceLock::new(),
+                },
+            ),
+            _ => return None,
+        };
+        let (min, max) = outline
+            .iter()
+            .fold((DVec2::INFINITY, DVec2::NEG_INFINITY), |(min, max), &p| {
+                (min.min(p), max.max(p))
+            });
+        Some(Obstacle {
+            element,
+            outline,
+            min,
+            max,
+            holes: OnceLock::new(),
+            surface,
+        })
+    })
+}
+
+impl Obstacle<'_> {
+    fn check(&self, model: &Model, p: DVec2, z: f64, low: &mut Option<Over>) {
+        if p.cmplt(self.min).any() || p.cmpgt(self.max).any() {
+            return;
+        }
+        let (under, top) = match self.surface {
+            Surface::Slab { under, top } => (under, top),
+            Surface::Beam { start, end, depth } => {
+                let d = (end - start).truncate();
                 let t = if d.length_squared() > 1e-12 {
-                    ((p - a.truncate()).dot(d) / d.length_squared()).clamp(0.0, 1.0)
+                    ((p - start.truncate()).dot(d) / d.length_squared()).clamp(0.0, 1.0)
                 } else {
                     0.0
                 };
-                let top = a.z + (c.z - a.z) * t;
-                take(top - b.depth, top, e.id);
+                let top = start.z + (end.z - start.z) * t;
+                (top - depth, top)
             }
-            ElementKind::Roof(r) => {
-                if !crate::polygon::contains(&r.eave_outline(), p) {
-                    continue;
-                }
-                if crate::slab::holes_of(model, e)
-                    .iter()
-                    .any(|h| crate::polygon::contains(h, p))
-                {
-                    continue;
-                }
-                let under = r.base(model) + r.underside_at(p);
-                take(under, under + r.thickness, e.id);
+            Surface::Roof {
+                roof,
+                base,
+                ref faces,
+            } => {
+                let under =
+                    base + members::Roof::underside_of(faces.get_or_init(|| roof.faces()), p);
+                (under, under + roof.thickness)
             }
-            _ => {}
+        };
+        if !(under > z + 0.02 && low.is_none_or(|o| under < o.under)) {
+            return;
+        }
+        if crate::polygon::contains(&self.outline, p)
+            && !self
+                .holes
+                .get_or_init(|| crate::slab::holes_of(model, self.element))
+                .iter()
+                .any(|h| crate::polygon::contains(h, p))
+        {
+            *low = Some(Over {
+                under,
+                top,
+                id: self.element.id,
+            });
         }
     }
-    low
 }
 
 /// The headroom over a stair.
@@ -146,6 +224,41 @@ pub struct Headroom {
 
 /// The headroom over stair `s`, against `need`.
 pub fn headroom(model: &Model, s: &Stair, need: f64) -> Headroom {
+    headroom_with(model, s, need, &obstacles(model).collect::<Vec<_>>())
+}
+
+/// Headroom for a scene's stairs, in their original order, sharing one
+/// read-only set of obstacles for the whole batch.
+pub fn headroom_batch(model: &Model, stairs: &[&Stair]) -> Vec<Headroom> {
+    if stairs.is_empty() {
+        return Vec::new();
+    }
+    let obstacles: Vec<_> = obstacles(model).collect();
+    let compute = |chunk: &[&Stair]| -> Vec<_> {
+        chunk
+            .iter()
+            .map(|s| headroom_with(model, s, need(model, s), &obstacles))
+            .collect()
+    };
+    if stairs.len() < 2 {
+        return compute(stairs);
+    }
+    let workers = std::thread::available_parallelism().map_or(1, |n| n.get());
+    if workers == 1 {
+        return compute(stairs);
+    }
+    std::thread::scope(|scope| {
+        let jobs: Vec<_> = stairs
+            .chunks(stairs.len().div_ceil(workers))
+            .map(|chunk| scope.spawn(move || compute(chunk)))
+            .collect();
+        jobs.into_iter()
+            .flat_map(|j| j.join().expect("a headroom worker panicked"))
+            .collect()
+    })
+}
+
+fn headroom_with(model: &Model, s: &Stair, need: f64, obstacles: &[Obstacle<'_>]) -> Headroom {
     let (walk, along) = pitch_line(model, s);
     let total = *along.last().unwrap_or(&0.0);
     let half = (s.width / 2.0 - EDGE).max(0.0);
@@ -167,7 +280,13 @@ pub fn headroom(model: &Model, s: &Stair, need: f64) -> Headroom {
         let side = dir.perp() * half;
         let clear = [p.truncate(), p.truncate() + side, p.truncate() - side]
             .into_iter()
-            .map(|q| ceiling_over(model, q, p.z) - p.z)
+            .map(|q| {
+                let mut low = None;
+                for obstacle in obstacles {
+                    obstacle.check(model, q, p.z, &mut low);
+                }
+                low.map_or(f64::INFINITY, |o| o.under) - p.z
+            })
             .fold(f64::INFINITY, f64::min);
         if clear < out.least {
             out.least = clear;
@@ -522,6 +641,63 @@ mod tests {
             ElementKind::Stair(s) => s.clone(),
             _ => panic!("a stair"),
         }
+    }
+
+    #[test]
+    fn a_sloping_beam_over_a_roof_hole_keeps_its_height_and_order() {
+        let (mut doc, id) = stair_under_a_floor();
+        let s = stair(&doc, id);
+        let square = |half: f64| {
+            [(-half, -half), (half, -half), (half, half), (-half, half)]
+                .map(|(x, y)| DVec2::new(20.0 + x, y))
+                .to_vec()
+        };
+        let mut roof = members::Roof::new(s.level, square(4.0), members::RoofShape::Shed);
+        roof.base_offset = 1.0;
+        roof.holes.push(square(0.5));
+        let roof_point = DVec2::new(20.0, 1.0);
+        let roof_under = roof.base(doc.model()) + roof.underside_at(roof_point);
+        let roof_top = roof_under + roof.thickness;
+        let roof = Element::new("Roof", ElementKind::Roof(roof));
+        let mut beam = members::Beam::new(s.level, DVec2::new(18.0, 0.0), DVec2::new(22.0, 0.0));
+        beam.rise = [0.0, 1.0];
+        let first = Element::new("First beam", ElementKind::Beam(beam.clone()));
+        let same = Element::new("Beam at the same height", ElementKind::Beam(beam));
+        let (roof_id, first_id) = (roof.id, first.id);
+        doc.commit(
+            Transaction::new("obstacles")
+                .insert(roof)
+                .insert(first)
+                .insert(same),
+        )
+        .unwrap();
+        let m = doc.model();
+        assert_eq!(
+            over(m, roof_point, 0.0),
+            Some(Over {
+                id: roof_id,
+                under: roof_under,
+                top: roof_top
+            })
+        );
+        let hole = DVec2::new(20.0, 0.0);
+        assert_eq!(
+            over(m, hole, 0.0),
+            Some(Over {
+                id: first_id,
+                under: 3.5 - 0.4,
+                top: 3.5
+            })
+        );
+        assert_eq!(over(m, hole, 3.5), None);
+
+        let mut moved = s.clone();
+        moved.start.x += 20.0;
+        let stairs = [&s, &moved];
+        assert_eq!(
+            headroom_batch(m, &stairs),
+            stairs.map(|st| headroom(m, st, need(m, st)))
+        );
     }
 
     /// How many corners of a closed outline turn back on the edge before.
