@@ -117,7 +117,7 @@ fn main() -> eframe::Result {
         .with_fullsize_content_view(true)
         .with_titlebar_shown(false)
         .with_title_shown(false);
-    let options = eframe::NativeOptions {
+    let mut options = eframe::NativeOptions {
         viewport,
         renderer: eframe::Renderer::Wgpu,
         #[cfg(target_os = "linux")]
@@ -127,6 +127,16 @@ fn main() -> eframe::Result {
         })),
         ..Default::default()
     };
+    if let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut options.wgpu_options.wgpu_setup {
+        let default_descriptor = setup.device_descriptor.clone();
+        setup.device_descriptor = std::sync::Arc::new(move |adapter| {
+            let mut descriptor = default_descriptor(adapter);
+            // Large 3D views share a vertex buffer for opaque and transparent faces.
+            descriptor.required_limits.max_buffer_size =
+                adapter.limits().max_buffer_size.min(4u64 << 30);
+            descriptor
+        });
+    }
     let started = eframe::run_native(
         "CreaBIM",
         options,
