@@ -657,7 +657,10 @@ impl Roof {
 
     /// Height of the underside above the base at `p` (inside the eaves).
     pub fn underside_at(&self, p: DVec2) -> f64 {
-        let faces = self.faces();
+        Self::underside_of(&self.faces(), p)
+    }
+
+    pub(crate) fn underside_of(faces: &[RoofFace], p: DVec2) -> f64 {
         faces
             .iter()
             .map(|f| f.z(p))

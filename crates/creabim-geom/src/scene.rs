@@ -511,10 +511,19 @@ fn build_scene_unjoined(
     } else {
         Default::default()
     };
-    for e in model.iter() {
-        if only.is_some_and(|o| !o.contains(&e.id)) {
-            continue;
-        }
+    let elements = || {
+        model
+            .iter()
+            .filter(|e| only.is_none_or(|ids| ids.contains(&e.id)))
+    };
+    let stairs: Vec<_> = elements()
+        .filter_map(|e| match &e.kind {
+            ElementKind::Stair(stair) => Some(stair),
+            _ => None,
+        })
+        .collect();
+    let mut headrooms = creabim_core::stairwell::headroom_batch(model, &stairs).into_iter();
+    for e in elements() {
         let plain = match &e.kind {
             ElementKind::Wall(_) => [0.86, 0.84, 0.80],
             ElementKind::Slab(_) => [0.70, 0.70, 0.72],
@@ -716,12 +725,17 @@ fn build_scene_unjoined(
                 }
                 // where the head comes too close to what is above: a red,
                 // see-through stand-in over that stretch
-                let need = creabim_core::stairwell::need(model, st);
-                let head = creabim_core::stairwell::headroom(model, st, need);
+                let head = headrooms
+                    .next()
+                    .expect("one result per stair in model order");
                 if !head.low.is_empty() {
                     out.push(SceneItem {
                         id: e.id,
-                        mesh: crate::members::headroom_envelope(&head.low, st.width / 2.0, need),
+                        mesh: crate::members::headroom_envelope(
+                            &head.low,
+                            st.width / 2.0,
+                            head.need,
+                        ),
                         color: [0.86, 0.15, 0.18],
                         surface: PLAIN_SURFACE,
                         ghost: true,
@@ -3292,24 +3306,35 @@ mod tests {
         );
         let s =
             Stair::from_line(g.id, &[DVec2::ZERO, DVec2::new(6.0, 0.0)], StairLine::Walk).unwrap();
+        let clear = Stair::from_line(
+            g.id,
+            &[DVec2::new(0.0, 20.0), DVec2::new(6.0, 20.0)],
+            StairLine::Walk,
+        )
+        .unwrap();
         let st = Element::new("Stair", ElementKind::Stair(s));
         let id = st.id;
         let tx = Transaction::new("t")
             .insert(g)
             .insert(f)
             .insert(Element::new("Floor", ElementKind::Slab(floor)))
+            .insert(Element::new("Clear stair", ElementKind::Stair(clear)))
             .insert(st);
         doc.commit(tx).unwrap();
-        let red = |doc: &Document| {
-            build_scene(doc.model())
+        let red = |scene: Vec<SceneItem>| {
+            scene
                 .into_iter()
-                .filter(|i| i.id == id && i.finish == Some("Headroom"))
-                .count()
+                .filter(|i| i.finish == Some("Headroom"))
+                .map(|i| i.id)
+                .collect::<Vec<_>>()
         };
-        assert_eq!(red(&doc), 1);
+        assert_eq!(red(build_scene(doc.model())), [id]);
+        // Rebuilding just the second stair still sees the same floor above it.
+        let only = std::collections::HashSet::from([id]);
+        assert_eq!(red(build_scene_of(doc.model(), Some(&only))), [id]);
         doc.commit(creabim_core::stairwell::cut_well(doc.model(), id, 0.0).unwrap())
             .unwrap();
-        assert_eq!(red(&doc), 0);
+        assert!(red(build_scene(doc.model())).is_empty());
     }
 
     // bruwy, #85: a slab cut by wall after wall stays compact and whole
