@@ -234,10 +234,28 @@ pub fn headroom_batch(model: &Model, stairs: &[&Stair]) -> Vec<Headroom> {
         return Vec::new();
     }
     let obstacles: Vec<_> = obstacles(model).collect();
-    stairs
-        .iter()
-        .map(|s| headroom_with(model, s, need(model, s), &obstacles))
-        .collect()
+    let compute = |chunk: &[&Stair]| -> Vec<_> {
+        chunk
+            .iter()
+            .map(|s| headroom_with(model, s, need(model, s), &obstacles))
+            .collect()
+    };
+    if stairs.len() < 2 {
+        return compute(stairs);
+    }
+    let workers = std::thread::available_parallelism().map_or(1, |n| n.get());
+    if workers == 1 {
+        return compute(stairs);
+    }
+    std::thread::scope(|scope| {
+        let jobs: Vec<_> = stairs
+            .chunks(stairs.len().div_ceil(workers))
+            .map(|chunk| scope.spawn(move || compute(chunk)))
+            .collect();
+        jobs.into_iter()
+            .flat_map(|j| j.join().expect("a headroom worker panicked"))
+            .collect()
+    })
 }
 
 fn headroom_with(model: &Model, s: &Stair, need: f64, obstacles: &[Obstacle<'_>]) -> Headroom {
@@ -672,6 +690,14 @@ mod tests {
             })
         );
         assert_eq!(over(m, hole, 3.5), None);
+
+        let mut moved = s.clone();
+        moved.start.x += 20.0;
+        let stairs = [&s, &moved];
+        assert_eq!(
+            headroom_batch(m, &stairs),
+            stairs.map(|st| headroom(m, st, need(m, st)))
+        );
     }
 
     /// How many corners of a closed outline turn back on the edge before.
