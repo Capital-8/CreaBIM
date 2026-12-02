@@ -753,6 +753,36 @@ impl CreaBimApp {
         if r.clicked() {
             asks.push(Ask::Popup("area.kind".into(), r.rect));
         }
+        // the one before and after in that list, without opening it; before
+        // the name, so it stays put while the name changes width
+        let mut step_w = 0.0;
+        if let Shows::View(v) = shows {
+            let list = self.sibling_views(v);
+            if list.len() > 1 {
+                let at = list.iter().position(|(id, _)| *id == v);
+                let prev = at.and_then(|k| k.checked_sub(1)).map(|k| &list[k]);
+                let next = at.and_then(|k| list.get(k + 1));
+                let what = kind_label.to_lowercase();
+                child.add_space(2.0);
+                let (l, r) = step_buttons(&mut child, prev.is_some(), next.is_some(), &p);
+                let l = l.on_hover_text(match prev {
+                    Some((_, n)) => format!("Previous of the {what}: {n}"),
+                    None => format!("This is the first of the {what}"),
+                });
+                let r = r.on_hover_text(match next {
+                    Some((_, n)) => format!("Next of the {what}: {n}"),
+                    None => format!("This is the last of the {what}"),
+                });
+                if let (true, Some((id, _))) = (l.clicked(), prev) {
+                    asks.push(Ask::Run(format!("area.show:{}", id.0)));
+                }
+                if let (true, Some((id, _))) = (r.clicked(), next) {
+                    asks.push(Ask::Run(format!("area.show:{}", id.0)));
+                }
+                child.add_space(4.0);
+                step_w = 58.0;
+            }
+        }
         // a profile's name is short, and its own field follows (MU37)
         let name_w = if matches!(shows, Shows::Profiles) {
             (room * 0.16).clamp(80.0, 130.0)
@@ -842,7 +872,7 @@ impl CreaBimApp {
         }
         child.add_space(6.0);
         // its controls, as many as fit before More and maximise
-        let used = 34.0 + name_w + 10.0 + 2.0 * 26.0 + 8.0 + mode_w + plus_w;
+        let used = 34.0 + name_w + 10.0 + 2.0 * 26.0 + 8.0 + mode_w + plus_w + step_w;
         let mut left = room - used;
         let mut over = vec![];
         for c in &controls {
@@ -916,6 +946,22 @@ impl CreaBimApp {
                 Ask::Number(v) => self.set_view_number(v),
             }
         }
+    }
+
+    /// The views listed with `v`, in the order its header menu lists them:
+    /// the sheets for a sheet, else the views of its group.
+    fn sibling_views(&self, v: ElementId) -> Vec<(ElementId, String)> {
+        if self.is_sheet(v) {
+            return self.sheet_list();
+        }
+        crate::browser::view_groups(self.doc.model())
+            .into_iter()
+            .find(|(_, ids)| ids.contains(&v))
+            .map(|(_, ids)| ids)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|id| Some((id, self.doc.model().get(id)?.name.clone())))
+            .collect()
     }
 
     /// The group a view is listed in ("Floor plans", "Sheets"…).
@@ -1005,19 +1051,8 @@ impl CreaBimApp {
                 let Shows::View(v) = here else {
                     return Some(vec![]);
                 };
-                let ids: Vec<(ElementId, String)> = if self.is_sheet(v) {
-                    self.sheet_list()
-                } else {
-                    crate::browser::view_groups(self.doc.model())
-                        .into_iter()
-                        .find(|(_, ids)| ids.contains(&v))
-                        .map(|(_, ids)| ids)
-                        .unwrap_or_default()
-                        .into_iter()
-                        .filter_map(|id| Some((id, self.doc.model().get(id)?.name.clone())))
-                        .collect()
-                };
-                ids.into_iter()
+                self.sibling_views(v)
+                    .into_iter()
                     .map(|(id, name)| {
                         Item::new(format!("area.show:{}", id.0), name).checked(id == v)
                     })
@@ -1568,6 +1603,72 @@ fn name_button(ui: &mut egui::Ui, name: &str, w: f32, p: &crate::theme::Palette)
     );
     crate::svgicon::paint(ui.painter(), cr, "chevron-down", p.muted);
     resp
+}
+
+/// One button split in two by a fine line: a left arrowhead and a right
+/// one, for the previous and the next view of a list. Each half hovers and
+/// clicks on its own; a half with nowhere to go is greyed out.
+fn step_buttons(
+    ui: &mut egui::Ui,
+    back: bool,
+    on: bool,
+    p: &crate::theme::Palette,
+) -> (egui::Response, egui::Response) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(50.0, 26.0), Sense::hover());
+    let mid = rect.center().x;
+    let left = Rect::from_min_max(rect.min, egui::pos2(mid, rect.max.y));
+    let right = Rect::from_min_max(egui::pos2(mid, rect.min.y), rect.max);
+    let round = |l: u8, r: u8| egui::CornerRadius {
+        nw: l,
+        sw: l,
+        ne: r,
+        se: r,
+    };
+    let halves = [
+        (left, back, "step.back", -1.0, round(6, 0)),
+        (right, on, "step.on", 1.0, round(0, 6)),
+    ];
+    ui.painter().rect_filled(rect, 6.0, p.raise);
+    let mut out = vec![];
+    for (r, enabled, salt, dir, corners) in halves {
+        let sense = if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        };
+        let resp = ui.interact(r, ui.id().with(salt), sense);
+        let lit = resp.hovered() && enabled;
+        if lit {
+            ui.painter().rect_filled(r, corners, p.raise2);
+        }
+        let mut ink = if lit { p.text } else { p.muted };
+        if !enabled {
+            ink = ink.gamma_multiply(0.35);
+        }
+        // a chevron 4 px deep, 8 px tall, pointing out of the button
+        let c = r.center();
+        let (dx, dy) = (2.0 * dir, 4.0);
+        ui.painter().add(egui::Shape::line(
+            vec![
+                egui::pos2(c.x - dx, c.y - dy),
+                egui::pos2(c.x + dx, c.y),
+                egui::pos2(c.x - dx, c.y + dy),
+            ],
+            egui::Stroke::new(1.6, ink),
+        ));
+        out.push(resp);
+    }
+    // the fine line between the halves
+    ui.painter().line_segment(
+        [
+            egui::pos2(mid, rect.top() + 6.0),
+            egui::pos2(mid, rect.bottom() - 6.0),
+        ],
+        egui::Stroke::new(1.0, p.muted.gamma_multiply(0.45)),
+    );
+    let on_r = out.pop().unwrap();
+    let back_r = out.pop().unwrap();
+    (back_r, on_r)
 }
 
 /// The mode button of a view's header: "Object" or "Edit", in the accent
