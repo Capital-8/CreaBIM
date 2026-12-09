@@ -1643,9 +1643,12 @@ impl<'a> Importer<'a> {
         Some(id)
     }
 
-    /// The CreaBIM assembly for an IfcMaterialLayerSet of two or more
-    /// layers, made on first use: its layers with their materials,
-    /// thicknesses and functions. (A set of one layer is just a material.)
+    /// The CreaBIM assembly for an IfcMaterialLayerSet, made on first use:
+    /// its layers with their materials, thicknesses and functions. A set of
+    /// one layer is a one-layer build-up too, as a ceiling of one board
+    /// already was (ceiling editing REV01, decision 1): read as a plain
+    /// material, the slab went back out without the layer set Bonsai
+    /// rebuilds it from (CreaBIM #176).
     fn layer_set(&mut self, set: u64, usage: creabim_core::AssemblyUse) -> Option<ElementId> {
         use creabim_core::assembly::{Layer, LayerFunction, MIN_LAYER};
         if let Some(&a) = self.layer_sets.get(&set) {
@@ -1653,9 +1656,6 @@ impl<'a> Importer<'a> {
         }
         let f = self.f;
         let e = f.get(set).filter(|e| e.is("IFCMATERIALLAYERSET"))?;
-        if e.arg(0).refs().count() < 2 {
-            return None;
-        }
         let mut layers = vec![];
         for l in e.arg(0).refs().filter_map(|l| f.get(l)) {
             if !l.is("IFCMATERIALLAYER") {

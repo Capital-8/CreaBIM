@@ -2700,6 +2700,16 @@ fn prop_entity(c: &mut Ctx, q: &creabim_core::ifcdata::Prop) -> Ref {
     }
 }
 
+/// Bonsai's tag for a layered wall or slab it rebuilds from the element's
+/// material layer set: `EPset_Parametric` with a `DumbLayer` engine
+/// (`Bonsai.DumbLayer2`, `Bonsai.DumbLayer3`).
+fn is_bonsai_layer_tag(p: &creabim_core::ifcdata::Pset) -> bool {
+    p.name == "EPset_Parametric"
+        && p.props
+            .iter()
+            .any(|q| q.name == "Engine" && q.value.contains("DumbLayer"))
+}
+
 /// The property sets and classification references kept from the file a
 /// project was read from ([`creabim_core::ifcdata`]), written back on the
 /// objects still in it. A set is written once and given to every object
@@ -2721,6 +2731,19 @@ fn write_kept(c: &mut Ctx, model: &Model) {
         .collect();
     let written = c.w.objects_with(&wanted);
     let own = c.w.sets_on();
+    // what goes out with a layer set, and the meshes, whose kept material
+    // (a layer set among them) is written after this
+    let layered = c.w.related_to(
+        "IFCRELASSOCIATESMATERIAL",
+        4,
+        5,
+        &["IFCMATERIALLAYERSETUSAGE", "IFCMATERIALLAYERSET"],
+    );
+    let meshes: std::collections::HashSet<String> = model
+        .iter()
+        .filter(|e| matches!(e.kind, ElementKind::FreeMesh(_)))
+        .map(|e| e.id.ifc_guid())
+        .collect();
     // each distinct set with the objects it goes on, in a steady order
     let mut sets: Vec<(&Pset, Vec<Ref>)> = Vec::new();
     let mut set_at: HashMap<String, usize> = HashMap::new();
@@ -2730,6 +2753,12 @@ fn write_kept(c: &mut Ctx, model: &Model) {
             continue;
         };
         for p in &rec.psets {
+            // never a Bonsai tag CreaBIM doesn't honour: a layered element
+            // Bonsai rebuilds from its layer set, on one going out without
+            // a layer set (CreaBIM #176)
+            if is_bonsai_layer_tag(p) && !layered.contains(&obj.0) && !meshes.contains(guid) {
+                continue;
+            }
             if let Some(&(set, n)) = own.get(&(obj.0, string(&p.name))) {
                 // CreaBIM wrote a set of this name here (a common set with
                 // the phase's Status): its values stand, and the file's

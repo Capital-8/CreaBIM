@@ -175,6 +175,36 @@ impl StepWriter {
         out
     }
 
+    /// The entities that `class` records relate in argument `related` to a
+    /// record of one of the classes `to`, in argument `relating`: the
+    /// objects given a material layer set, say.
+    pub fn related_to(
+        &self,
+        class: &str,
+        related: usize,
+        relating: usize,
+        to: &[&str],
+    ) -> std::collections::HashSet<usize> {
+        let mut out = std::collections::HashSet::new();
+        let head = format!("{class}(");
+        for e in &self.entities {
+            let Some(args) = e.strip_prefix(&head) else {
+                continue;
+            };
+            let args = split_args(args.strip_suffix(')').unwrap_or(args));
+            let (Some(a), Some(b)) = (args.get(related), args.get(relating)) else {
+                continue;
+            };
+            if refs_in(b)
+                .into_iter()
+                .any(|r| to.contains(&self.class_of(Ref(r))))
+            {
+                out.extend(refs_in(a));
+            }
+        }
+        out
+    }
+
     /// Take `gone` out of argument `arg` (a list) of every `class` record;
     /// a record left with none is dropped (numbers need not run on).
     pub fn remove_from_lists(
