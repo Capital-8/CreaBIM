@@ -120,6 +120,7 @@ pub fn import_ifc_with(
     read_tags(&file, &mut elements);
     read_phases(&file, &mut elements);
     read_groups(&file, &mut elements);
+    read_project_names(&file, &mut elements);
     // the common properties CreaBIM keeps as its own fields: a door's or
     // window's declared ones are in its construction already; External and
     // Load-bearing, and all of a wall's, slab's, roof's, column's and
@@ -731,6 +732,60 @@ fn read_groups(f: &StepFile, elements: &mut Vec<Element>) {
                 groups,
                 ..Default::default()
             };
+            elements.push(Element::new("Project", ElementKind::Project(info)));
+        }
+    }
+}
+
+/// Keep the names the file gives its project, site and building on the
+/// project information, where it has none yet, so they go back out as
+/// they came in rather than as the file's name, "Site" and "Building"
+/// (CreaBIM #170). A file of several buildings names each on its own
+/// Building element, so its building name is left alone.
+fn read_project_names(f: &StepFile, elements: &mut Vec<Element>) {
+    let names = |class: &str| -> Vec<String> {
+        let mut ids: Vec<u64> = f
+            .entities
+            .iter()
+            .filter(|(_, e)| e.is(class))
+            .map(|(k, _)| *k)
+            .collect();
+        ids.sort();
+        ids.iter()
+            .map(|k| f.entities[k].arg(2).as_str().unwrap_or("").trim().to_string())
+            .collect()
+    };
+    let first = |v: Vec<String>| v.into_iter().next().filter(|s| !s.is_empty());
+    let project = first(names("IFCPROJECT"));
+    let site = first(names("IFCSITE"));
+    let buildings = names("IFCBUILDING");
+    let building = if buildings.len() == 1 {
+        first(buildings)
+    } else {
+        None
+    };
+    if project.is_none() && site.is_none() && building.is_none() {
+        return;
+    }
+    let fill = |p: &mut creabim_core::project::ProjectInfo| {
+        for (slot, v) in [
+            (&mut p.name, &project),
+            (&mut p.site_name, &site),
+            (&mut p.building_name, &building),
+        ] {
+            if let Some(v) = v.as_ref().filter(|_| slot.trim().is_empty()) {
+                *slot = v.clone();
+            }
+        }
+    };
+    match elements.iter_mut().find_map(|e| match &mut e.kind {
+        ElementKind::Project(p) => Some(p),
+        _ => None,
+    }) {
+        Some(p) => fill(p),
+        None => {
+            let mut info = creabim_core::project::ProjectInfo::default();
+            fill(&mut info);
             elements.push(Element::new("Project", ElementKind::Project(info)));
         }
     }
