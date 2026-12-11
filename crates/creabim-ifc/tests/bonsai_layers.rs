@@ -140,6 +140,20 @@ fn a_one_layer_slab_keeps_its_layer_set_and_bonsai_tag() {
 }
 
 #[test]
+fn a_kept_property_set_goes_out_with_the_globalid_it_came_in_with() {
+    let r = import_ifc(SLAB).unwrap();
+    let out = export_ifc4(&r.model, &ExportOptions::default());
+    let f = parse(&out).unwrap();
+    let ids: Vec<_> = f
+        .entities
+        .values()
+        .filter(|e| e.is("IFCPROPERTYSET") && e.arg(2).as_str() == Some("EPset_Parametric"))
+        .map(|e| e.arg(0).as_str().unwrap_or_default().to_string())
+        .collect();
+    assert_eq!(ids, vec!["3K4yPj_vPFTBk6UiWESL3c".to_string()], "CreaBIM #173");
+}
+
+#[test]
 fn a_slab_without_its_layer_set_loses_the_bonsai_tag_and_the_old_layers() {
     let r = import_ifc(SLAB).unwrap();
     // the slab given a plain material in CreaBIM, with no type or assembly

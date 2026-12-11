@@ -120,8 +120,10 @@ impl Ctx {
             .map_or_else(|| "$".into(), |m| string(m))
     }
 
+    /// A GlobalId for a record of CreaBIM's own, made the same on every
+    /// save before the file is written (CreaBIM #173).
     fn guid(&self) -> String {
-        string(&ElementId::new().ifc_guid())
+        self.w.new_guid()
     }
 
     fn dir(&mut self, d: DVec3) -> Ref {
@@ -1876,6 +1878,7 @@ pub fn export_ifc4_with(
         string(concat!("CreaBIM ", env!("CARGO_PKG_VERSION"))),
         string("CreaBIM"),
     );
+    c.w.stabilise_guids();
     c.w.finish(&header)
 }
 
@@ -2791,12 +2794,19 @@ fn write_kept(c: &mut Ctx, model: &Model) {
         }
     }
     let opt = |v: &Option<String>| v.as_deref().map_or_else(|| "$".to_string(), string);
+    // a set goes out with the GlobalId it came in with, once: a set the
+    // file shared that CreaBIM now writes twice (one object's values
+    // changed) gives the second copy an id of its own (CreaBIM #173)
+    let mut used: std::collections::HashSet<&str> = std::collections::HashSet::new();
     for (p, objs) in sets {
         let props: Vec<Ref> = p.props.iter().map(|q| prop_entity(c, q)).collect();
         if props.is_empty() {
             continue;
         }
-        let g = c.guid();
+        let g = match p.guid.as_deref().filter(|g| g.len() == 22 && used.insert(g)) {
+            Some(g) => string(g),
+            None => c.guid(),
+        };
         let set = c.w.add(
             "IFCPROPERTYSET",
             format!(

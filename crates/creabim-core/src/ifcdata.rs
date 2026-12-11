@@ -36,6 +36,11 @@ pub struct Pset {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     pub props: Vec<Prop>,
+    /// The set's GlobalId in the file it came from, written again on
+    /// export so a merge tool sees the same set (CreaBIM #173). None for
+    /// a set kept before ids were.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guid: Option<String>,
 }
 
 /// A classification reference: "EF_25_10" in Uniclass 2015, say.
@@ -356,6 +361,7 @@ mod tests {
                 psets: vec![Pset {
                     name: "Acme".into(),
                     description: None,
+                    guid: None,
                     props: vec![Prop {
                         name: "Fire".into(),
                         value: "IFCLABEL('60')".into(),

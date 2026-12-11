@@ -150,6 +150,7 @@ fn pset(file: &StepFile, s: &Entity, kept: &mut Kept) -> Option<Pset> {
         name,
         description: s.arg(3).as_str().map(str::to_string),
         props,
+        guid: s.arg(0).as_str().filter(|g| g.len() == 22).map(str::to_string),
     })
 }
 
