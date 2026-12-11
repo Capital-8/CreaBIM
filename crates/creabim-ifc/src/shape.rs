@@ -87,20 +87,6 @@ impl Region {
         Some(Self { outer, holes })
     }
 
-    pub(crate) fn has_concave_ring(&self) -> bool {
-        std::iter::once(&self.outer).chain(&self.holes).any(|ring| {
-            let sign = area2(ring).signum();
-            (0..ring.len()).any(|i| {
-                let (a, b, c) = (
-                    ring[i],
-                    ring[(i + 1) % ring.len()],
-                    ring[(i + 2) % ring.len()],
-                );
-                (b - a).perp_dot(c - b) * sign < -1e-10
-            })
-        })
-    }
-
     fn transformed(&self, m: &DMat4) -> Option<Self> {
         let tf = |l: &Vec<DVec2>| -> Vec<DVec2> {
             l.iter()
