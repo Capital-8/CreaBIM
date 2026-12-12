@@ -23,6 +23,7 @@ use std::collections::{HashMap, HashSet};
 mod brep;
 pub(crate) mod ifcdata;
 pub(crate) mod kept;
+pub(crate) mod measure;
 mod members;
 mod objects;
 mod spaces;
@@ -150,8 +151,10 @@ pub fn import_ifc_with(
     let mut warnings = std::mem::take(&mut imp.g.warnings);
     let mut model = build_model(elements, &mut warnings)?;
     let (warnings, details, detail_notes) = warnings.into_grouped();
-    // what CreaBIM doesn't model, kept beside it for the export
-    let (mut data, kept) = ifcdata::read(&file, &model);
+    // what CreaBIM doesn't model, kept beside it for the export, its
+    // numbers in metres as the export writes them (#169)
+    let scales = file_scales(&file);
+    let (mut data, kept) = ifcdata::read_in(&file, &model, scales);
     // what the elements now hold as their own goes out from the model only
     for (guid, rec) in data.by_guid.iter_mut() {
         let rated = ElementId::from_ifc_guid(guid)
@@ -177,7 +180,7 @@ pub fn import_ifc_with(
         .iter()
         .filter_map(|g| g.ifc.as_ref().map(|i| i.guid.clone()))
         .collect();
-    let (entities, rels, structure) = kept::read(&file, &in_model, &own_groups);
+    let (entities, rels, structure) = kept::read_in(&file, &in_model, &own_groups, scales);
     data.kept = entities;
     data.rels = rels;
     for (class, key) in [
@@ -3031,6 +3034,35 @@ fn units(f: &StepFile, by_class: &HashMap<&str, Vec<u64>>) -> (f64, f64, Option<
         .is_none()
         .then(|| "the file declares no length unit; metres were assumed".to_string());
     (len.unwrap_or(1.0), angle.unwrap_or(1.0), note)
+}
+
+/// The size of the project's length, area and volume units in metres,
+/// square metres and cubic metres. A file that names no area or volume
+/// unit has them from its length unit.
+fn file_scales(f: &StepFile) -> measure::Scales {
+    let (mut len, mut area, mut volume) = (None, None, None);
+    let mut projects: Vec<(&u64, &Entity)> =
+        f.entities.iter().filter(|(_, e)| e.is("IFCPROJECT")).collect();
+    projects.sort_by_key(|(id, _)| **id);
+    let assignment = projects.first().and_then(|(_, p)| f.deref(p.arg(8)));
+    for u in assignment.map(|a| a.arg(0).as_list()).unwrap_or(&[]) {
+        let Some(e) = f.deref(u) else { continue };
+        // an SI unit's prefix counts once per dimension: a square
+        // millimetre is a millionth of a square metre
+        let si = |k: f64, n: i32| if e.is("IFCSIUNIT") { k.powi(n) } else { k };
+        match (e.arg(1).as_enum(), unit_factor(f, e, 0)) {
+            (Some("LENGTHUNIT"), Some(k)) => len = len.or(Some(k)),
+            (Some("AREAUNIT"), Some(k)) => area = area.or(Some(si(k, 2))),
+            (Some("VOLUMEUNIT"), Some(k)) => volume = volume.or(Some(si(k, 3))),
+            _ => {}
+        }
+    }
+    let length = len.unwrap_or(1.0);
+    measure::Scales {
+        length,
+        area: area.unwrap_or(length * length),
+        volume: volume.unwrap_or(length * length * length),
+    }
 }
 
 /// The size of a unit in SI base units (metres, radians).
