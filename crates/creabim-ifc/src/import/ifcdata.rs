@@ -29,6 +29,8 @@ pub struct Kept {
 
 /// Read every property set and classification reference given to an
 /// object of `model` (by the GlobalId it was read with).
+// kept for callers on other branches; the import uses read_in
+#[allow(dead_code)]
 pub fn read(file: &StepFile, model: &Model) -> (IfcData, Kept) {
     read_in(file, model, super::measure::Scales::ONE)
 }

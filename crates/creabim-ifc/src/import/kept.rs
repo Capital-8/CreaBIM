@@ -219,6 +219,8 @@ fn pad_to_ifc4(class: &str, args: &mut Vec<String>, two_x3: bool) {
 /// Keep the file's relationships that touch the model or a kept object,
 /// with the objects and content they need. `model` holds the GlobalIds of
 /// the model's elements, `groups` those of the groups it keeps itself.
+// kept for callers on other branches; the import uses read_in
+#[allow(dead_code)]
 pub fn read(
     file: &StepFile,
     model: &HashSet<String>,
