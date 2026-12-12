@@ -13,6 +13,7 @@ use crate::classes::product_class;
 use crate::shape::{Geo, Warnings};
 use crate::step_read::{parse, Entity, StepError, StepFile, Value};
 use crate::tess::{area2, bounds, merge_coplanar, weld};
+use creabim_core::ifcdata::FileUnit;
 use creabim_core::{
     Document, EditMesh, Element, ElementId, ElementKind, FreeMesh, Grid, Hatch, Level,
     LocationLine, Material, Model, Opening, OpeningKind, Slab, Transaction, Wall,
@@ -153,8 +154,15 @@ pub fn import_ifc_with(
     let (warnings, details, detail_notes) = warnings.into_grouped();
     // what CreaBIM doesn't model, kept beside it for the export, its
     // numbers in metres as the export writes them (#169)
-    let scales = file_scales(&file);
+    let (scales, units) = file_units(&file);
     let (mut data, kept) = ifcdata::read_in(&file, &model, scales);
+    // the file's own units, when not CreaBIM's metres and radians, so the
+    // export writes it back in them
+    if !scales.is_one() {
+        for (kind, unit) in &units {
+            data.set_file_unit(kind, unit);
+        }
+    }
     // what the elements now hold as their own goes out from the model only
     for (guid, rec) in data.by_guid.iter_mut() {
         let rated = ElementId::from_ifc_guid(guid)
@@ -3036,13 +3044,18 @@ fn units(f: &StepFile, by_class: &HashMap<&str, Vec<u64>>) -> (f64, f64, Option<
     (len.unwrap_or(1.0), angle.unwrap_or(1.0), note)
 }
 
-/// The size of the project's length, area and volume units in metres,
-/// square metres and cubic metres. A file that names no area or volume
-/// unit has them from its length unit.
-fn file_scales(f: &StepFile) -> measure::Scales {
-    let (mut len, mut area, mut volume) = (None, None, None);
-    let mut projects: Vec<(&u64, &Entity)> =
-        f.entities.iter().filter(|(_, e)| e.is("IFCPROJECT")).collect();
+/// The size of the project's length, area, volume and angle units in
+/// metres, square metres, cubic metres and radians (a file that names no
+/// area or volume unit has them from its length unit), and each unit as
+/// the file defined it, to write the file back in them (#169).
+fn file_units(f: &StepFile) -> (measure::Scales, Vec<(&'static str, FileUnit)>) {
+    let (mut len, mut area, mut volume, mut angle) = (None, None, None, None);
+    let mut defined: Vec<(&'static str, FileUnit)> = Vec::new();
+    let mut projects: Vec<(&u64, &Entity)> = f
+        .entities
+        .iter()
+        .filter(|(_, e)| e.is("IFCPROJECT"))
+        .collect();
     projects.sort_by_key(|(id, _)| **id);
     let assignment = projects.first().and_then(|(_, p)| f.deref(p.arg(8)));
     for u in assignment.map(|a| a.arg(0).as_list()).unwrap_or(&[]) {
@@ -3050,19 +3063,47 @@ fn file_scales(f: &StepFile) -> measure::Scales {
         // an SI unit's prefix counts once per dimension: a square
         // millimetre is a millionth of a square metre
         let si = |k: f64, n: i32| if e.is("IFCSIUNIT") { k.powi(n) } else { k };
-        match (e.arg(1).as_enum(), unit_factor(f, e, 0)) {
-            (Some("LENGTHUNIT"), Some(k)) => len = len.or(Some(k)),
-            (Some("AREAUNIT"), Some(k)) => area = area.or(Some(si(k, 2))),
-            (Some("VOLUMEUNIT"), Some(k)) => volume = volume.or(Some(si(k, 3))),
-            _ => {}
+        let (kind, slot, power): (&'static str, &mut Option<f64>, i32) = match e.arg(1).as_enum() {
+            Some("LENGTHUNIT") => ("LENGTHUNIT", &mut len, 1),
+            Some("AREAUNIT") => ("AREAUNIT", &mut area, 2),
+            Some("VOLUMEUNIT") => ("VOLUMEUNIT", &mut volume, 3),
+            Some("PLANEANGLEUNIT") => ("PLANEANGLEUNIT", &mut angle, 1),
+            _ => continue,
+        };
+        let Some(k) = unit_factor(f, e, 0).map(|k| si(k, power)) else {
+            continue;
+        };
+        if slot.is_some() {
+            continue;
+        }
+        *slot = Some(k);
+        let unit = if e.is("IFCSIUNIT") {
+            e.arg(3).as_enum().map(|name| FileUnit {
+                factor: k,
+                name: name.to_string(),
+                prefix: e.arg(2).as_enum().map(str::to_string),
+                conversion: false,
+            })
+        } else {
+            e.arg(2).as_str().map(|name| FileUnit {
+                factor: k,
+                name: name.to_string(),
+                prefix: None,
+                conversion: true,
+            })
+        };
+        if let Some(unit) = unit {
+            defined.push((kind, unit));
         }
     }
     let length = len.unwrap_or(1.0);
-    measure::Scales {
+    let scales = measure::Scales {
         length,
         area: area.unwrap_or(length * length),
         volume: volume.unwrap_or(length * length * length),
-    }
+        angle: angle.unwrap_or(1.0),
+    };
+    (scales, defined)
 }
 
 /// The size of a unit in SI base units (metres, radians).

@@ -1,6 +1,7 @@
-//! What a file in feet carries through goes back out in metres, as the
-//! rest of the export does (CreaBIM #169, found by round-trip test R01):
-//! a layer one foot thick is 0.3048 m, not 1 m.
+//! A file in feet comes back out in feet (CreaBIM #169, found by
+//! round-trip test R01). Inside, CreaBIM keeps what the file carried
+//! through in metres, as it keeps its own model; the export writes the
+//! file's units again and every number in them.
 
 use creabim_ifc::step_read::{parse, StepFile, Value};
 use creabim_ifc::{export_ifc4, import_ifc, ExportOptions};
@@ -75,14 +76,16 @@ ENDSEC;
 END-ISO-10303-21;
 ";
 
+fn imported() -> creabim_ifc::ImportResult {
+    import_ifc(FEET).unwrap()
+}
+
 fn out() -> StepFile {
-    let r = import_ifc(FEET).unwrap();
-    parse(&export_ifc4(&r.model, &ExportOptions::default())).unwrap()
+    parse(&export_ifc4(&imported().model, &ExportOptions::default())).unwrap()
 }
 
 fn real(v: &Value) -> f64 {
-    v.as_f64()
-        .unwrap_or_else(|| panic!("not a number: {v:?}"))
+    v.as_f64().unwrap_or_else(|| panic!("not a number: {v:?}"))
 }
 
 fn near(a: f64, b: f64) -> bool {
@@ -90,63 +93,178 @@ fn near(a: f64, b: f64) -> bool {
 }
 
 /// The one record of `class` named `name` at argument `at`.
-fn named<'a>(f: &'a StepFile, class: &str, at: usize, name: &str) -> &'a creabim_ifc::step_read::Entity {
+fn named<'a>(
+    f: &'a StepFile,
+    class: &str,
+    at: usize,
+    name: &str,
+) -> &'a creabim_ifc::step_read::Entity {
     f.entities
         .values()
         .find(|e| e.is(class) && e.arg(at).as_str() == Some(name))
         .unwrap_or_else(|| panic!("no {class} {name}"))
 }
 
+fn typed(v: &Value, want: &str) -> f64 {
+    match v {
+        Value::Typed(t, inner) if t == want => real(inner),
+        v => panic!("not a {want}: {v:?}"),
+    }
+}
+
 #[test]
-fn a_layer_one_foot_thick_goes_out_as_0_3048_m() {
+fn inside_what_the_file_carried_through_is_in_metres() {
+    let r = imported();
+    let data = r.model.ifc_data();
+    let layer = data
+        .kept
+        .iter()
+        .find(|e| e.class == "IFCMATERIALLAYER")
+        .expect("the layer is kept");
+    let thickness: f64 = layer.args.split(',').nth(1).unwrap().parse().unwrap();
+    assert!(near(thickness, 0.3048), "{}", layer.args);
+    let reach = data
+        .by_guid
+        .values()
+        .flat_map(|r| r.psets.iter())
+        .flat_map(|s| s.props.iter())
+        .find(|p| p.name == "Reach")
+        .expect("the set is kept");
+    let v: f64 = reach
+        .value
+        .trim_start_matches("IFCLENGTHMEASURE(")
+        .trim_end_matches(')')
+        .parse()
+        .unwrap_or_else(|_| panic!("{}", reach.value));
+    assert!(near(v, 3.048), "{}", reach.value);
+    let unit = data
+        .file_unit("LENGTHUNIT")
+        .expect("the file's unit is kept");
+    assert_eq!((unit.name.as_str(), unit.conversion), ("FOOT", true));
+    assert!(near(unit.factor, 0.3048));
+}
+
+#[test]
+fn the_file_goes_back_out_in_feet_and_square_feet() {
+    let f = out();
+    let unit = |kind: &str| {
+        f.entities
+            .values()
+            .find(|e| e.arg(1).as_enum() == Some(kind) && e.is("IFCCONVERSIONBASEDUNIT"))
+            .and_then(|e| e.arg(2).as_str().map(str::to_string))
+    };
+    assert_eq!(unit("LENGTHUNIT").as_deref(), Some("FOOT"));
+    assert_eq!(unit("AREAUNIT").as_deref(), Some("SQUARE FOOT"));
+    let assigned: Vec<_> = f
+        .entities
+        .values()
+        .filter(|e| e.is("IFCUNITASSIGNMENT"))
+        .collect();
+    assert_eq!(assigned.len(), 1);
+}
+
+#[test]
+fn a_layer_one_foot_thick_goes_out_one_foot_thick() {
     let f = out();
     let layer = named(&f, "IFCMATERIALLAYER", 3, "Core");
     let t = real(layer.arg(1));
-    assert!(near(t, 0.3048), "layer thickness {t}");
-    // and the usage set half a foot down is set 0.1524 m down
+    assert!(near(t, 1.0), "layer thickness {t}");
     let usage = f
         .entities
         .values()
         .find(|e| e.is("IFCMATERIALLAYERSETUSAGE"))
         .expect("the layer set usage goes out");
     let o = real(usage.arg(3));
-    assert!(near(o, -0.1524), "offset {o}");
+    assert!(near(o, -0.5), "offset {o}");
 }
 
 #[test]
-fn a_profile_written_in_feet_goes_out_as_500_by_600_mm() {
+fn a_profile_in_feet_and_the_property_values_go_out_as_they_came() {
     let f = out();
     let p = named(&f, "IFCRECTANGLEPROFILEDEF", 1, "500x600");
     let (x, y) = (real(p.arg(3)), real(p.arg(4)));
-    assert!(near(x, 0.5) && near(y, 0.6), "{x} x {y}");
-}
-
-#[test]
-fn a_kept_length_and_area_go_out_in_metres_and_square_metres() {
-    let f = out();
+    assert!(near(x, 1.6404199475) && near(y, 1.968503937), "{x} x {y}");
     let value = |name: &str| named(&f, "IFCPROPERTYSINGLEVALUE", 0, name).arg(2).clone();
-    match value("Reach") {
-        Value::Typed(t, v) if t == "IFCLENGTHMEASURE" => {
-            assert!(near(real(&v), 3.048), "reach {v:?}")
-        }
-        v => panic!("reach {v:?}"),
-    }
-    match value("Cover") {
-        Value::Typed(t, v) if t == "IFCAREAMEASURE" => {
-            assert!(near(real(&v), 9.290304), "cover {v:?}")
-        }
-        v => panic!("cover {v:?}"),
-    }
+    assert!(near(typed(&value("Reach"), "IFCLENGTHMEASURE"), 10.0));
+    assert!(near(typed(&value("Cover"), "IFCAREAMEASURE"), 100.0));
 }
 
 #[test]
-fn the_file_written_says_metres() {
+fn the_blocks_corners_are_five_feet_out_in_the_file_written() {
     let f = out();
-    let lengths: Vec<_> = f
+    // the blocks go out as meshes: their 10 ft profile is centred, so
+    // their corners are 5 ft out (1.524 m, if they were not converted)
+    let most = f
         .entities
         .values()
-        .filter(|e| e.arg(1).as_enum() == Some("LENGTHUNIT"))
-        .map(|e| e.class.clone())
-        .collect();
-    assert_eq!(lengths, vec!["IFCSIUNIT".to_string()], "one length unit, the metre");
+        .filter(|e| e.is("IFCCARTESIANPOINTLIST3D") || e.is("IFCCARTESIANPOINT"))
+        .flat_map(|e| flat(e.arg(0)))
+        .fold(0.0_f64, |m, x| m.max(x.abs()));
+    assert!(near(most, 5.0), "furthest corner {most}");
+}
+
+fn flat(v: &Value) -> Vec<f64> {
+    match v {
+        Value::List(l) => l.iter().flat_map(flat).collect(),
+        other => other.as_f64().into_iter().collect(),
+    }
+}
+
+#[test]
+fn what_goes_out_in_feet_reads_back_the_same() {
+    let first = imported();
+    let text = export_ifc4(&first.model, &ExportOptions::default());
+    let again = import_ifc(&text).unwrap();
+    let extents = |m: &creabim_core::Model| {
+        let mut v: Vec<f64> = m
+            .iter()
+            .filter_map(|e| match &e.kind {
+                creabim_core::ElementKind::FreeMesh(f) => {
+                    let (lo, hi) = f.mesh.vertices.iter().fold(
+                        (glam::DVec3::splat(f64::MAX), glam::DVec3::splat(f64::MIN)),
+                        |(a, b), p| (a.min(*p), b.max(*p)),
+                    );
+                    Some(((hi - lo).length() * 1e6).round() / 1e6)
+                }
+                _ => None,
+            })
+            .collect();
+        v.sort_by(f64::total_cmp);
+        v
+    };
+    assert_eq!(extents(&again.model), extents(&first.model));
+    assert!(!extents(&first.model).is_empty());
+    // and what it carried through is the same, in metres
+    let numbers = |m: &creabim_core::Model| {
+        let mut n: Vec<i64> = m
+            .ifc_data()
+            .kept
+            .iter()
+            .filter(|e| e.class.starts_with("IFCMATERIAL") || e.class.ends_with("PROFILEDEF"))
+            .flat_map(|e| {
+                e.args
+                    .split(',')
+                    .filter_map(|a| a.parse::<f64>().ok())
+                    .collect::<Vec<_>>()
+            })
+            .map(|x| (x * 1e6).round() as i64)
+            .collect();
+        n.sort();
+        n
+    };
+    assert_eq!(numbers(&again.model), numbers(&first.model));
+    assert!(
+        numbers(&first.model).contains(&304800),
+        "the layer, 0.3048 m"
+    );
+}
+
+#[test]
+fn a_model_of_creabims_own_goes_out_in_metres() {
+    let m = creabim_core::sample::sample_house();
+    let f = parse(&export_ifc4(&m, &ExportOptions::default())).unwrap();
+    assert!(f.entities.values().all(|e| !e.is("IFCCONVERSIONBASEDUNIT")));
+    assert!(f.entities.values().any(|e| e.is("IFCSIUNIT")
+        && e.arg(1).as_enum() == Some("LENGTHUNIT")
+        && e.arg(3).as_enum() == Some("METRE")));
 }

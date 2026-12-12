@@ -9,24 +9,37 @@
 
 use crate::step_read::Value;
 
-/// The size of the file's units in metres, square metres and cubic metres.
+/// The size of the file's units in metres, square metres, cubic metres
+/// and radians.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Scales {
     pub length: f64,
     pub area: f64,
     pub volume: f64,
+    pub angle: f64,
 }
 
 impl Scales {
-    /// A file in metres: nothing to convert.
+    /// A file in metres and radians: nothing to convert.
     pub const ONE: Scales = Scales {
         length: 1.0,
         area: 1.0,
         volume: 1.0,
+        angle: 1.0,
     };
 
-    fn is_one(&self) -> bool {
+    pub fn is_one(&self) -> bool {
         *self == Scales::ONE
+    }
+
+    /// The other way: from metres and radians into the file's units.
+    pub fn inverse(&self) -> Scales {
+        Scales {
+            length: 1.0 / self.length,
+            area: 1.0 / self.area,
+            volume: 1.0 / self.volume,
+            angle: 1.0 / self.angle,
+        }
     }
 }
 
@@ -35,6 +48,7 @@ enum Dim {
     Length,
     Area,
     Volume,
+    Angle,
 }
 
 impl Scales {
@@ -43,6 +57,7 @@ impl Scales {
             Dim::Length => self.length,
             Dim::Area => self.area,
             Dim::Volume => self.volume,
+            Dim::Angle => self.angle,
         }
     }
 }
@@ -71,8 +86,17 @@ fn dims(class: &str) -> &'static [(usize, Dim)] {
         ],
         "IFCCIRCLEPROFILEDEF" => &[(3, Length)],
         "IFCCIRCLEHOLLOWPROFILEDEF" => &[(3, Length), (4, Length)],
-        // depth, widths, thicknesses and radii; the slopes after are angles
-        "IFCISHAPEPROFILEDEF" | "IFCUSHAPEPROFILEDEF" | "IFCZSHAPEPROFILEDEF" => &[
+        // depth, widths, thicknesses and radii, then the slopes, angles
+        "IFCISHAPEPROFILEDEF" | "IFCUSHAPEPROFILEDEF" => &[
+            (3, Length),
+            (4, Length),
+            (5, Length),
+            (6, Length),
+            (7, Length),
+            (8, Length),
+            (9, Angle),
+        ],
+        "IFCZSHAPEPROFILEDEF" => &[
             (3, Length),
             (4, Length),
             (5, Length),
@@ -80,7 +104,15 @@ fn dims(class: &str) -> &'static [(usize, Dim)] {
             (7, Length),
             (8, Length),
         ],
-        "IFCLSHAPEPROFILEDEF" | "IFCCSHAPEPROFILEDEF" => &[
+        "IFCLSHAPEPROFILEDEF" => &[
+            (3, Length),
+            (4, Length),
+            (5, Length),
+            (6, Length),
+            (7, Length),
+            (8, Angle),
+        ],
+        "IFCCSHAPEPROFILEDEF" => &[
             (3, Length),
             (4, Length),
             (5, Length),
@@ -95,7 +127,10 @@ fn dims(class: &str) -> &'static [(usize, Dim)] {
             (7, Length),
             (8, Length),
             (9, Length),
+            (10, Angle),
+            (11, Angle),
         ],
+        "IFCREVOLVEDAREASOLID" => &[(3, Angle)],
         "IFCEXTRUDEDAREASOLID" | "IFCEXTRUDEDAREASOLIDTAPERED" => &[(3, Length)],
         "IFCBLOCK" | "IFCRECTANGULARPYRAMID" => &[(1, Length), (2, Length), (3, Length)],
         "IFCRIGHTCIRCULARCYLINDER" | "IFCRIGHTCIRCULARCONE" => &[(1, Length), (2, Length)],
@@ -129,11 +164,38 @@ fn dims(class: &str) -> &'static [(usize, Dim)] {
             (15, Length),
         ],
         "IFCWINDOWPANELPROPERTIES" => &[(6, Length), (7, Length)],
+        // a storey's or site's elevation (a site's latitude and longitude
+        // are degrees, minutes, seconds whatever the file's angle unit)
+        "IFCBUILDINGSTOREY" => &[(9, Length)],
+        "IFCSITE" => &[(11, Length)],
+        // ElevationOfRefHeight, ElevationOfTerrain
+        "IFCBUILDING" => &[(9, Length), (10, Length)],
+        // IfcSpace ElevationWithFlooring
+        "IFCSPACE" => &[(10, Length)],
+        // OverallHeight, OverallWidth
+        "IFCDOOR" | "IFCWINDOW" => &[(8, Length), (9, Length)],
+        // RiserHeight, TreadLength (the counts before them are counts)
+        "IFCSTAIRFLIGHT" => &[(10, Length), (11, Length)],
+        "IFCOFFSETCURVE2D" => &[(1, Length)],
+        "IFCMATERIALLAYERWITHOFFSETS" => &[(1, Length), (8, Length)],
         "IFCQUANTITYLENGTH" => &[(3, Length)],
         "IFCQUANTITYAREA" => &[(3, Area)],
         "IFCQUANTITYVOLUME" => &[(3, Volume)],
         _ => &[],
     }
+}
+
+/// Whether argument `i` of a `class` record is a length, area, volume or
+/// angle the conversion knows.
+#[cfg(test)]
+pub fn is_measured(class: &str, i: usize) -> bool {
+    dims(class).iter().any(|(at, _)| *at == i)
+}
+
+/// Whether a measure named by its type (`IFCLENGTHMEASURE`) is converted.
+#[cfg(test)]
+pub fn is_measure_type(name: &str) -> bool {
+    typed(name).is_some()
 }
 
 /// What a measure named by its type is, if a length, area or volume.
@@ -144,7 +206,86 @@ fn typed(name: &str) -> Option<Dim> {
         }
         "IFCAREAMEASURE" => Some(Dim::Area),
         "IFCVOLUMEMEASURE" => Some(Dim::Volume),
+        "IFCPLANEANGLEMEASURE" | "IFCPOSITIVEPLANEANGLEMEASURE" => Some(Dim::Angle),
         _ => None,
+    }
+}
+
+/// The records that define the units themselves: their numbers say what a
+/// unit is, so they are never converted.
+fn defines_units(class: &str) -> bool {
+    matches!(
+        class,
+        "IFCSIUNIT" | "IFCCONVERSIONBASEDUNIT" | "IFCMEASUREWITHUNIT" | "IFCDIMENSIONALEXPONENTS"
+    )
+}
+
+/// A whole STEP file with every length, area, volume and angle converted
+/// by `s` (the header and the unit records as they are). The export
+/// writes in metres and radians, then this puts a file that came in feet
+/// back in feet (CreaBIM #169).
+pub fn rescale_text(text: &str, s: &Scales) -> String {
+    if s.is_one() {
+        return text.to_string();
+    }
+    let Some(start) = text.find("\nDATA;") else {
+        return text.to_string();
+    };
+    let (head, data) = text.split_at(start + "\nDATA;".len());
+    let mut out = String::with_capacity(text.len() + text.len() / 8);
+    out.push_str(head);
+    for line in data.split_inclusive('\n') {
+        out.push_str(&rescale_line(line, s));
+    }
+    out
+}
+
+/// One `#n=CLASS(...);` line converted; any other line as it is.
+fn rescale_line(line: &str, s: &Scales) -> String {
+    let body = line.trim_end();
+    let ending = &line[body.len()..];
+    let Some(eq) = body.find('=').filter(|_| body.starts_with('#')) else {
+        return line.to_string();
+    };
+    let Some(open) = body[eq..].find('(').map(|i| eq + i) else {
+        return line.to_string();
+    };
+    let class = body[eq + 1..open].trim();
+    if defines_units(class) || !body.ends_with(");") {
+        return line.to_string();
+    }
+    let inner = &body[open + 1..body.len() - 2];
+    let Some(args) = crate::step_read::parse_args(inner) else {
+        return line.to_string();
+    };
+    let mut changed = false;
+    let parts: Vec<String> = args
+        .iter()
+        .enumerate()
+        .map(|(i, a)| {
+            let b = arg(class, i, a, s);
+            if b != *a {
+                changed = true;
+            }
+            step(&b)
+        })
+        .collect();
+    if !changed {
+        return line.to_string();
+    }
+    format!("{}{}({});{ending}", &body[..eq + 1], class, parts.join(","))
+}
+
+/// A value as STEP text, references and all.
+fn step(v: &Value) -> String {
+    match v {
+        Value::Ref(r) => format!("#{r}"),
+        Value::List(l) => format!("({})", l.iter().map(step).collect::<Vec<_>>().join(",")),
+        Value::Typed(t, inner) => match inner.as_ref() {
+            Value::List(l) => format!("{t}({})", l.iter().map(step).collect::<Vec<_>>().join(",")),
+            one => format!("{t}({})", step(one)),
+        },
+        other => super::ifcdata::step_text(other),
     }
 }
 
@@ -192,6 +333,7 @@ mod tests {
         length: 0.3048,
         area: 0.09290304,
         volume: 0.028316846592,
+        angle: std::f64::consts::PI / 180.0,
     };
 
     #[test]

@@ -411,12 +411,8 @@ pub fn export_ifc4_with(
         phases: creabim_core::phases::list(model).to_vec(),
     };
 
-    let units = [
-        c.w.add("IFCSIUNIT", "*,.LENGTHUNIT.,$,.METRE."),
-        c.w.add("IFCSIUNIT", "*,.AREAUNIT.,$,.SQUARE_METRE."),
-        c.w.add("IFCSIUNIT", "*,.VOLUMEUNIT.,$,.CUBIC_METRE."),
-        c.w.add("IFCSIUNIT", "*,.PLANEANGLEUNIT.,$,.RADIAN."),
-    ];
+    // metres and radians, or the units the file came in (#169)
+    let units = crate::export_units::write_units(&mut c.w, model.ifc_data());
     let unit_assignment = c.w.add("IFCUNITASSIGNMENT", list(units));
     // the file's project, site and building keep their GlobalIds, so what
     // it tied to them (Bonsai's sheets) finds them again
@@ -1879,7 +1875,7 @@ pub fn export_ifc4_with(
         string("CreaBIM"),
     );
     c.w.stabilise_guids();
-    c.w.finish(&header)
+    crate::export_units::in_file_units(c.w.finish(&header), model.ifc_data())
 }
 
 /// The materials written, and their surface styles.
