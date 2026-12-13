@@ -146,7 +146,10 @@ impl StepWriter {
                 let mut text = class.clone();
                 for a in args {
                     let a = map_refs(a, |r| {
-                        format!("{{{}}}", ident(r.wrapping_sub(1), parsed, stable, fresh_key, memo))
+                        format!(
+                            "{{{}}}",
+                            ident(r.wrapping_sub(1), parsed, stable, fresh_key, memo)
+                        )
                     });
                     text.push(',');
                     text.push_str(&a);
@@ -179,7 +182,11 @@ impl StepWriter {
             }
             owners.sort();
             owners.dedup();
-            Some(format!("{class}|{}|{}", args.get(2).map_or("", |s| s), owners.join(",")))
+            Some(format!(
+                "{class}|{}|{}",
+                args.get(2).map_or("", |s| s),
+                owners.join(",")
+            ))
         };
         let owned_or_none = |i: usize| if is_fresh(i) { owned_key(i) } else { None };
         let mut memo = HashMap::new();
@@ -197,7 +204,13 @@ impl StepWriter {
                         let a = map_refs(a, |r| {
                             format!(
                                 "{{{}}}",
-                                ident(r.wrapping_sub(1), &parsed, &stable_s, &owned_or_none, &mut memo)
+                                ident(
+                                    r.wrapping_sub(1),
+                                    &parsed,
+                                    &stable_s,
+                                    &owned_or_none,
+                                    &mut memo
+                                )
                             )
                         });
                         k.push('|');
@@ -208,10 +221,16 @@ impl StepWriter {
             };
             let count = seen.entry(key.clone()).or_insert(0);
             *count += 1;
-            let key = if *count > 1 { format!("{key}~{count}") } else { key };
+            let key = if *count > 1 {
+                format!("{key}~{count}")
+            } else {
+                key
+            };
             given.push((i, guid_for(&key)));
         }
-        let taken: HashSet<String> = (0..n).filter_map(|i| stable(i).map(str::to_string)).collect();
+        let taken: HashSet<String> = (0..n)
+            .filter_map(|i| stable(i).map(str::to_string))
+            .collect();
         for (i, g) in given {
             if taken.contains(&g) {
                 continue;

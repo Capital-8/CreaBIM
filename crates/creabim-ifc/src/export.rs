@@ -2799,7 +2799,11 @@ fn write_kept(c: &mut Ctx, model: &Model) {
         if props.is_empty() {
             continue;
         }
-        let g = match p.guid.as_deref().filter(|g| g.len() == 22 && used.insert(g)) {
+        let g = match p
+            .guid
+            .as_deref()
+            .filter(|g| g.len() == 22 && used.insert(g))
+        {
             Some(g) => string(g),
             None => c.guid(),
         };

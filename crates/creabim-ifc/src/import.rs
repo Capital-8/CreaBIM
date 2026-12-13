@@ -763,7 +763,14 @@ fn read_project_names(f: &StepFile, elements: &mut Vec<Element>) {
             .collect();
         ids.sort();
         ids.iter()
-            .map(|k| f.entities[k].arg(2).as_str().unwrap_or("").trim().to_string())
+            .map(|k| {
+                f.entities[k]
+                    .arg(2)
+                    .as_str()
+                    .unwrap_or("")
+                    .trim()
+                    .to_string()
+            })
             .collect()
     };
     let first = |v: Vec<String>| v.into_iter().next().filter(|s| !s.is_empty());

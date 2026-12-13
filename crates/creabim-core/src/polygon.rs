@@ -301,11 +301,24 @@ mod hole_tests {
         // its curved crown left out)
         let v = |x: f64, y: f64| DVec2::new(x, y);
         let outer = vec![
-            v(0.0, 0.0), v(3.0, 0.0), v(3.0, 5.0), v(9.0, 5.0),
-            v(9.0, 0.0), v(12.0, 0.0), v(12.0, 8.0), v(0.0, 8.0),
+            v(0.0, 0.0),
+            v(3.0, 0.0),
+            v(3.0, 5.0),
+            v(9.0, 5.0),
+            v(9.0, 0.0),
+            v(12.0, 0.0),
+            v(12.0, 8.0),
+            v(0.0, 8.0),
         ];
         let holes = vec![
-            vec![v(5.2, 6.0), v(7.2, 6.0), v(7.2, 7.0), v(6.2, 7.0), v(6.2, 7.8), v(5.2, 7.8)],
+            vec![
+                v(5.2, 6.0),
+                v(7.2, 6.0),
+                v(7.2, 7.0),
+                v(6.2, 7.0),
+                v(6.2, 7.8),
+                v(5.2, 7.8),
+            ],
             rectangle(v(10.0, 2.3), v(11.0, 3.7)),
             rectangle(v(0.9, 2.0), v(2.1, 4.0)),
         ];
@@ -320,7 +333,10 @@ mod hole_tests {
         for t in &tris {
             let c = (p[t[0]] + p[t[1]] + p[t[2]]) / 3.0;
             assert!(contains(&outer, c), "a triangle outside, at {c}");
-            assert!(!holes.iter().any(|h| contains(h, c)), "a triangle in a hole, at {c}");
+            assert!(
+                !holes.iter().any(|h| contains(h, c)),
+                "a triangle in a hole, at {c}"
+            );
         }
     }
 }

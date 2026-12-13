@@ -33,7 +33,8 @@ END-ISO-10303-21;
     )
 }
 
-const ONE: &str = "#22=IFCBUILDING('1Jd7nrbAz1sQvN3ofJ7yF8',$,'Garden House',$,$,#23,$,$,.ELEMENT.,$,$,$);
+const ONE: &str =
+    "#22=IFCBUILDING('1Jd7nrbAz1sQvN3ofJ7yF8',$,'Garden House',$,$,#23,$,$,.ELEMENT.,$,$,$);
 #27=IFCRELAGGREGATES('2c8uXJ1u15Ix8wDZWbxIym',$,$,$,#20,(#22));
 #24=IFCBUILDINGSTOREY('3Vq6kNhUL0pP3iRkWnZK0x',$,'Ground',$,$,#25,$,$,.ELEMENT.,0.);
 #25=IFCLOCALPLACEMENT(#23,#9);
@@ -42,9 +43,18 @@ const ONE: &str = "#22=IFCBUILDING('1Jd7nrbAz1sQvN3ofJ7yF8',$,'Garden House',$,$
 /// The Name of the first `class` record in an IFC text.
 fn name(ifc: &str, class: &str) -> String {
     let f = parse(ifc).unwrap();
-    let mut ids: Vec<_> = f.entities.iter().filter(|(_, e)| e.is(class)).map(|(k, _)| *k).collect();
+    let mut ids: Vec<_> = f
+        .entities
+        .iter()
+        .filter(|(_, e)| e.is(class))
+        .map(|(k, _)| *k)
+        .collect();
     ids.sort();
-    f.entities[&ids[0]].arg(2).as_str().unwrap_or_default().to_string()
+    f.entities[&ids[0]]
+        .arg(2)
+        .as_str()
+        .unwrap_or_default()
+        .to_string()
 }
 
 #[test]

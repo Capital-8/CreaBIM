@@ -54,7 +54,8 @@ fn a_changed_wall_keeps_the_ids_of_its_property_sets_and_relationships() {
         "ids changed: gone {gone:?}, new {new:?}"
     );
     assert!(
-        before.iter().any(|(c, _)| c == "IFCPROPERTYSET") && before.iter().any(|(c, _)| c.starts_with("IFCREL")),
+        before.iter().any(|(c, _)| c == "IFCPROPERTYSET")
+            && before.iter().any(|(c, _)| c.starts_with("IFCREL")),
         "the sample writes property sets and relationships of its own"
     );
 }

@@ -61,11 +61,18 @@ fn a_curved_slab_with_through_cuts_stays_a_slab_with_its_cuts_as_holes() {
     let mut cut: Vec<f64> = s.holes.iter().map(|h| area(h)).collect();
     cut.sort_by(f64::total_cmp);
     for (got, want) in cut.iter().zip([1.4, 2.4, 2.8]) {
-        assert!((got - want).abs() < 1e-6, "hole of {got} m², expected {want} m²");
+        assert!(
+            (got - want).abs() < 1e-6,
+            "hole of {got} m², expected {want} m²"
+        );
     }
     assert!(
         s.boundary.iter().any(|p| p.y > 9.99),
         "the circular crown is in the outline"
     );
-    assert!((s.thickness - 0.4).abs() < 1e-9, "thickness {}", s.thickness);
+    assert!(
+        (s.thickness - 0.4).abs() < 1e-9,
+        "thickness {}",
+        s.thickness
+    );
 }

@@ -119,8 +119,7 @@ fn has_layer_tag(f: &StepFile, id: u64) -> bool {
         .filter(|s| s.arg(2).as_str() == Some("EPset_Parametric"))
         .flat_map(|s| s.arg(4).refs().filter_map(|p| f.get(p)).collect::<Vec<_>>())
         .any(|p| {
-            p.arg(0).as_str() == Some("Engine")
-                && format!("{:?}", p.arg(2)).contains("DumbLayer")
+            p.arg(0).as_str() == Some("Engine") && format!("{:?}", p.arg(2)).contains("DumbLayer")
         })
 }
 
@@ -135,7 +134,10 @@ fn a_one_layer_slab_keeps_its_layer_set_and_bonsai_tag() {
         vec!["IFCMATERIALLAYERSETUSAGE".to_string()],
         "the slab goes out with a layer set usage, not a plain material"
     );
-    assert!(has_layer_tag(&f, slab), "its DumbLayer3 tag stays true, so it stays");
+    assert!(
+        has_layer_tag(&f, slab),
+        "its DumbLayer3 tag stays true, so it stays"
+    );
     assert_eq!(orphan_layer_records(&f), Vec::<String>::new());
 }
 
@@ -150,7 +152,11 @@ fn a_kept_property_set_goes_out_with_the_globalid_it_came_in_with() {
         .filter(|e| e.is("IFCPROPERTYSET") && e.arg(2).as_str() == Some("EPset_Parametric"))
         .map(|e| e.arg(0).as_str().unwrap_or_default().to_string())
         .collect();
-    assert_eq!(ids, vec!["3K4yPj_vPFTBk6UiWESL3c".to_string()], "CreaBIM #173");
+    assert_eq!(
+        ids,
+        vec!["3K4yPj_vPFTBk6UiWESL3c".to_string()],
+        "CreaBIM #173"
+    );
 }
 
 #[test]
