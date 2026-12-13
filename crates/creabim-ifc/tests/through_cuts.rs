@@ -38,3 +38,41 @@ fn nested_through_cuts_keep_the_curved_slab_closed() {
         assert!(mesh.is_closed());
     }
 }
+
+#[test]
+fn a_curved_slab_with_through_cuts_stays_a_slab_with_its_cuts_as_holes() {
+    let source = include_str!("fixtures/curved_slab_through_cuts.ifc");
+    let imported = creabim_ifc::import_ifc(source).unwrap();
+    let slab = ElementId::from_ifc_guid("0000000000000000000003").unwrap();
+    let e = imported.model.get(slab).expect("the slab came in");
+    let creabim_core::ElementKind::Slab(s) = &e.kind else {
+        panic!("did not come in as a slab");
+    };
+    // the three cuts, the L-shaped one once although the file also
+    // declares it as an opening
+    assert_eq!(s.holes.len(), 3, "holes: {:?}", s.holes);
+    let area = |r: &[glam::DVec2]| {
+        (0..r.len())
+            .map(|i| r[i].perp_dot(r[(i + 1) % r.len()]))
+            .sum::<f64>()
+            .abs()
+            / 2.0
+    };
+    let mut cut: Vec<f64> = s.holes.iter().map(|h| area(h)).collect();
+    cut.sort_by(f64::total_cmp);
+    for (got, want) in cut.iter().zip([1.4, 2.4, 2.8]) {
+        assert!(
+            (got - want).abs() < 1e-6,
+            "hole of {got} m², expected {want} m²"
+        );
+    }
+    assert!(
+        s.boundary.iter().any(|p| p.y > 9.99),
+        "the circular crown is in the outline"
+    );
+    assert!(
+        (s.thickness - 0.4).abs() < 1e-9,
+        "thickness {}",
+        s.thickness
+    );
+}
