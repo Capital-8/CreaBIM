@@ -225,6 +225,22 @@ pub fn import_ifc_with(
             data.anchors.insert(key.to_string(), g.to_string());
         }
     }
+    // the elements the file doesn't call load-bearing or not: CreaBIM's own
+    // guess, from their material, isn't written as if it had (#215)
+    let unstated: Vec<String> = model
+        .iter()
+        .filter(|e| {
+            matches!(
+                e.kind,
+                ElementKind::Wall(_)
+                    | ElementKind::Slab(_)
+                    | ElementKind::Column(_)
+                    | ElementKind::Beam(_)
+            ) && e.ratings.as_deref().and_then(|r| r.load_bearing).is_none()
+        })
+        .map(|e| e.id.ifc_guid())
+        .collect();
+    data.set_unstated("LoadBearing", &unstated);
     model.set_ifc_data(data);
     let mut fidelity = fidelity(&file, &model, imp.g.cuts);
     fidelity.insert(1.min(fidelity.len()), kept_line(&kept));

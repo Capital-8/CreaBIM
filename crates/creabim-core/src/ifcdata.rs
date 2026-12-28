@@ -123,7 +123,8 @@ pub struct IfcData {
     /// (`project`, `site`, `building`), which the export writes again, so
     /// what the file tied to them (Bonsai's sheets, to the project) finds
     /// them. Also the file's own units, as `unit.LENGTHUNIT` and the like
-    /// (see [`IfcData::file_unit`]).
+    /// (see [`IfcData::file_unit`]), and which objects it left a property
+    /// out for, as `unstated.LoadBearing` (see [`IfcData::unstated`]).
     pub anchors: BTreeMap<String, String>,
 }
 
@@ -246,6 +247,26 @@ impl IfcData {
     pub fn set_file_unit(&mut self, kind: &str, unit: &FileUnit) {
         self.anchors
             .insert(format!("unit.{kind}"), unit.to_anchor());
+    }
+
+    /// Keep which objects the file gave no `prop` for (`LoadBearing`), by
+    /// GlobalId, so the export leaves out what CreaBIM would work out for
+    /// them (CreaBIM #215). Kept among the anchors, as the units are.
+    pub fn set_unstated(&mut self, prop: &str, guids: &[String]) {
+        let key = format!("unstated.{prop}");
+        if guids.is_empty() {
+            self.anchors.remove(&key);
+        } else {
+            self.anchors.insert(key, guids.join(" "));
+        }
+    }
+
+    /// The objects the file gave no `prop` for, by GlobalId.
+    pub fn unstated(&self, prop: &str) -> std::collections::HashSet<&str> {
+        self.anchors
+            .get(&format!("unstated.{prop}"))
+            .map(|l| l.split(' ').collect())
+            .unwrap_or_default()
     }
 
     /// Kept entity `id`.
@@ -508,5 +529,16 @@ mod tests {
         );
         let other = Element::new("x", ElementKind::Project(Default::default()));
         assert!(of(&m, &other).is_none());
+    }
+
+    #[test]
+    fn what_a_file_left_out_is_kept_by_property() {
+        let mut d = IfcData::default();
+        assert!(d.unstated("LoadBearing").is_empty());
+        d.set_unstated("LoadBearing", &["a".into(), "b".into()]);
+        assert!(d.unstated("LoadBearing").contains("b"));
+        assert!(d.unstated("IsExternal").is_empty());
+        d.set_unstated("LoadBearing", &[]);
+        assert!(d.is_empty(), "nothing left out keeps nothing");
     }
 }

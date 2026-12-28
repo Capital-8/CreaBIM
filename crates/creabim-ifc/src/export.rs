@@ -3264,6 +3264,7 @@ fn write_common(c: &mut Ctx, model: &Model) {
     }
     let written = c.w.objects_with(&wanted);
     let own = c.w.sets_on();
+    let unstated = model.ifc_data().unstated("LoadBearing");
     for e in model.iter() {
         let set = match &e.kind {
             ElementKind::Wall(_) => "Pset_WallCommon",
@@ -3284,7 +3285,13 @@ fn write_common(c: &mut Ctx, model: &Model) {
         if let Some((v, _)) = cm.external {
             props.push(("IsExternal", Prop::Bool(v)));
         }
-        if let Some((v, _)) = cm.load_bearing {
+        // the file it came from didn't say: a guess from its material would
+        // read as if someone had (#215)
+        let guess = |from| {
+            from == creabim_core::common::From::WorkedOut
+                && unstated.contains(e.id.ifc_guid().as_str())
+        };
+        if let Some((v, _)) = cm.load_bearing.filter(|(_, from)| !guess(*from)) {
             props.push(("LoadBearing", Prop::Bool(v)));
         }
         for (k, v) in [
