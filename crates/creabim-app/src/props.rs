@@ -3043,126 +3043,6 @@ impl Combo {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    /// The painted 14 px check boxes, by their left edge.
-    fn box_lefts(shapes: &[egui::epaint::ClippedShape]) -> Vec<f32> {
-        fn walk(s: &egui::Shape, out: &mut Vec<f32>) {
-            match s {
-                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
-                egui::Shape::Rect(r)
-                    if (r.rect.width() - 14.0).abs() < 0.01
-                        && (r.rect.height() - 14.0).abs() < 0.01 =>
-                {
-                    out.push(r.rect.left())
-                }
-                _ => {}
-            }
-        }
-        let mut out = vec![];
-        for c in shapes {
-            walk(&c.shape, &mut out);
-        }
-        out
-    }
-
-    /// A tick box in a row (Box › Wrap at) and an on/off row below it
-    /// (Markdown, Leader) put their boxes at one left edge, under the
-    /// fields (MU135: Wrap at's box sat one gap to the right).
-    #[test]
-    fn tick_boxes_in_and_under_rows_line_up() {
-        let ctx = egui::Context::default();
-        let raw = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(320.0, 300.0),
-            )),
-            ..Default::default()
-        };
-        let mut out = ctx.run_ui(raw, |ui| {
-            let (mut a, mut b) = (false, false);
-            super::row(ui, "Box", |ui| {
-                super::flow(ui, |ui| super::tickbox(ui, &mut a, "Wrap at"))
-            });
-            super::switch(ui, &mut b, "Markdown");
-        });
-        // the font atlas this frame made goes to no GPU here
-        out.textures_delta.clear();
-        // each box is painted as its fill and its rim
-        let lefts = box_lefts(&out.shapes);
-        assert!(lefts.len() >= 2, "both boxes painted: {lefts:?}");
-        let lo = lefts.iter().cloned().fold(f32::INFINITY, f32::min);
-        let hi = lefts.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
-        assert!(
-            hi - lo < 0.5,
-            "boxes at {lefts:?} should share one left edge"
-        );
-    }
-
-    /// Every one-line field goes through `text_field`, which centres its
-    /// text top to bottom; added through `fill` the text sat at the top of
-    /// the field (MU107: the declared ratings).
-    #[test]
-    fn text_fields_are_never_added_through_fill() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        for f in std::fs::read_dir(&dir).unwrap() {
-            let f = f.unwrap().path();
-            if f.extension().is_none_or(|e| e != "rs") {
-                continue;
-            }
-            let text = std::fs::read_to_string(&f).unwrap();
-            let bad = concat!("props::fill(ui, egui::", "TextEdit");
-            assert!(
-                !text.contains(bad),
-                "{}: a TextEdit added through fill; use props::text_field",
-                f.display()
-            );
-        }
-    }
-
-    /// Every drop-down draws the house chevron. One made straight from
-    /// egui's `ComboBox` drew its filled triangle beside the others'
-    /// chevrons (MU124: Ground and Set in View > Site).
-    #[test]
-    fn every_drop_down_draws_the_house_chevron() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let made = concat!("ComboBox::", "from_");
-        for f in std::fs::read_dir(&dir).unwrap() {
-            let f = f.unwrap().path();
-            if f.extension().is_none_or(|e| e != "rs") {
-                continue;
-            }
-            let text = std::fs::read_to_string(&f).unwrap();
-            let lines: Vec<&str> = text.lines().collect();
-            for (i, l) in lines.iter().enumerate() {
-                if !l.contains(made) {
-                    continue;
-                }
-                let next = lines[i..(i + 6).min(lines.len())].join("\n");
-                assert!(
-                    next.contains(".icon("),
-                    "{}:{}: a drop-down without .icon(crate::props::combo_icon)",
-                    f.display(),
-                    i + 1
-                );
-            }
-        }
-    }
-
-    use super::*;
-
-    #[test]
-    fn the_label_column_is_two_fifths_of_the_row_and_narrow_rows_stack() {
-        // about 38 %, never under 44 px, no wider than 160 (MU36: a narrow
-        // panel keeps one value a line, the field stretching)
-        assert!((label_width(300.0) - 114.0).abs() < 1e-3);
-        assert_eq!(label_width(1000.0), 160.0);
-        assert_eq!(label_width(100.0), 44.0);
-        // only below 110 px does the label go above its control
-        assert_eq!(STACK_BELOW, 110.0);
-    }
-}
-
 /// One of several, drawn as the DS check box (MU77: no round radio
 /// buttons): ticked when `value` is `this`; a click picks it.
 pub fn radio_tick<T: PartialEq>(
@@ -3389,4 +3269,124 @@ pub fn item_list_drawn(
         });
     });
     act
+}
+
+#[cfg(test)]
+mod tests {
+    /// The painted 14 px check boxes, by their left edge.
+    fn box_lefts(shapes: &[egui::epaint::ClippedShape]) -> Vec<f32> {
+        fn walk(s: &egui::Shape, out: &mut Vec<f32>) {
+            match s {
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+                egui::Shape::Rect(r)
+                    if (r.rect.width() - 14.0).abs() < 0.01
+                        && (r.rect.height() - 14.0).abs() < 0.01 =>
+                {
+                    out.push(r.rect.left())
+                }
+                _ => {}
+            }
+        }
+        let mut out = vec![];
+        for c in shapes {
+            walk(&c.shape, &mut out);
+        }
+        out
+    }
+
+    /// A tick box in a row (Box › Wrap at) and an on/off row below it
+    /// (Markdown, Leader) put their boxes at one left edge, under the
+    /// fields (MU135: Wrap at's box sat one gap to the right).
+    #[test]
+    fn tick_boxes_in_and_under_rows_line_up() {
+        let ctx = egui::Context::default();
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(320.0, 300.0),
+            )),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(raw, |ui| {
+            let (mut a, mut b) = (false, false);
+            super::row(ui, "Box", |ui| {
+                super::flow(ui, |ui| super::tickbox(ui, &mut a, "Wrap at"))
+            });
+            super::switch(ui, &mut b, "Markdown");
+        });
+        // the font atlas this frame made goes to no GPU here
+        out.textures_delta.clear();
+        // each box is painted as its fill and its rim
+        let lefts = box_lefts(&out.shapes);
+        assert!(lefts.len() >= 2, "both boxes painted: {lefts:?}");
+        let lo = lefts.iter().cloned().fold(f32::INFINITY, f32::min);
+        let hi = lefts.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
+        assert!(
+            hi - lo < 0.5,
+            "boxes at {lefts:?} should share one left edge"
+        );
+    }
+
+    /// Every one-line field goes through `text_field`, which centres its
+    /// text top to bottom; added through `fill` the text sat at the top of
+    /// the field (MU107: the declared ratings).
+    #[test]
+    fn text_fields_are_never_added_through_fill() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        for f in std::fs::read_dir(&dir).unwrap() {
+            let f = f.unwrap().path();
+            if f.extension().is_none_or(|e| e != "rs") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&f).unwrap();
+            let bad = concat!("props::fill(ui, egui::", "TextEdit");
+            assert!(
+                !text.contains(bad),
+                "{}: a TextEdit added through fill; use props::text_field",
+                f.display()
+            );
+        }
+    }
+
+    /// Every drop-down draws the house chevron. One made straight from
+    /// egui's `ComboBox` drew its filled triangle beside the others'
+    /// chevrons (MU124: Ground and Set in View > Site).
+    #[test]
+    fn every_drop_down_draws_the_house_chevron() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let made = concat!("ComboBox::", "from_");
+        for f in std::fs::read_dir(&dir).unwrap() {
+            let f = f.unwrap().path();
+            if f.extension().is_none_or(|e| e != "rs") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&f).unwrap();
+            let lines: Vec<&str> = text.lines().collect();
+            for (i, l) in lines.iter().enumerate() {
+                if !l.contains(made) {
+                    continue;
+                }
+                let next = lines[i..(i + 6).min(lines.len())].join("\n");
+                assert!(
+                    next.contains(".icon("),
+                    "{}:{}: a drop-down without .icon(crate::props::combo_icon)",
+                    f.display(),
+                    i + 1
+                );
+            }
+        }
+    }
+
+    use super::*;
+
+    #[test]
+    fn the_label_column_is_two_fifths_of_the_row_and_narrow_rows_stack() {
+        // about 38 %, never under 44 px, no wider than 160 (MU36: a narrow
+        // panel keeps one value a line, the field stretching)
+        assert!((label_width(300.0) - 114.0).abs() < 1e-3);
+        assert_eq!(label_width(1000.0), 160.0);
+        assert_eq!(label_width(100.0), 44.0);
+        // only below 110 px does the label go above its control
+        assert_eq!(STACK_BELOW, 110.0);
+    }
 }

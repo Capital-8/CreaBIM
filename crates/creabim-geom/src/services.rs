@@ -841,119 +841,6 @@ pub fn long_section(model: &Model, id: ElementId, scale: f64) -> crate::section:
     crate::section::Drawing { items }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use creabim_core::{Element, Level};
-
-    fn level() -> Element {
-        Element::new(
-            "Ground",
-            ElementKind::Level(Level {
-                elevation: 100.0,
-                height: 3.0,
-            }),
-        )
-    }
-
-    #[test]
-    fn a_drain_falls_from_its_head_under_the_ground() {
-        let lv = level();
-        let mut s = Site::drain(
-            lv.id,
-            vec![DVec2::ZERO, DVec2::new(16.0, 0.0)],
-            DrainUse::Foul,
-        );
-        if let SiteForm::Drain(d) = &mut s.form {
-            d.fall = 2.5;
-        }
-        let d = s.form.clone();
-        let SiteForm::Drain(d) = d else {
-            unreachable!()
-        };
-        let m = Model::from_elements([lv, Element::new("Drain", ElementKind::Site(s.clone()))])
-            .unwrap();
-        // no terrain: the ground is the level, 100
-        let l = drain_levels(&m, &s, &d);
-        assert!((l.invert[0] - 99.4).abs() < 1e-9);
-        assert!((l.invert[1] - 99.0).abs() < 1e-9);
-        let (c, at) = l.least_cover(&d).unwrap();
-        assert_eq!(at, 0);
-        assert!((c - 0.48).abs() < 1e-9, "{c}");
-        // its trench: 0.6 wide, from 0.71 to 1.11 deep, 16 long
-        let dig = drain_dig(&m, &s, &d);
-        assert!(dig.dug > 0.6 * 0.91 * 16.0, "{dig:?}");
-        assert!(dig.backfill > 0.0 && dig.backfill < dig.dug);
-        assert!((dig.deepest - (1.0 + 0.15 + 0.1)).abs() < 1e-9, "{dig:?}");
-        let meshes = drain_meshes(&m, &s, &d);
-        assert_eq!(meshes.len(), 2);
-        let lowest = meshes[0]
-            .0
-            .positions
-            .iter()
-            .map(|p| p[2])
-            .fold(f32::MAX, f32::min);
-        assert!((lowest as f64 - 98.99).abs() < 1e-3, "{lowest}");
-    }
-
-    #[test]
-    fn a_tank_is_dug_in_with_room_round_it() {
-        let lv = level();
-        let s = Site::tank(lv.id, DVec2::new(5.0, 5.0), TankUse::Septic);
-        let SiteForm::Tank(t) = s.form.clone() else {
-            unreachable!()
-        };
-        let m =
-            Model::from_elements([lv, Element::new("Tank", ElementKind::Site(s.clone()))]).unwrap();
-        let l = tank_levels(&m, &s, &t);
-        assert!((l.top - 99.7).abs() < 1e-9);
-        assert!((l.floor - (99.7 - 0.15 - 1.5)).abs() < 1e-9);
-        let dig = tank_dig(&m, &s, &t);
-        // 3.7 by 2.5, down 2.2 to under its floor and blinding
-        assert!((dig.dug - 3.7 * 2.5 * 2.2).abs() < 1e-9, "{dig:?}");
-        assert!(dig.backfill > 0.0);
-        let mut out = vec![];
-        tank_plan(&m, &mut out, ElementId::new(), &s, &t, true);
-        assert!(out
-            .iter()
-            .any(|i| matches!(i, PlanItem::Text { text, .. } if text == "Septic tank")));
-    }
-
-    #[test]
-    fn a_long_section_tables_each_chamber_and_a_schedule_lists_them() {
-        let lv = level();
-        let s = Site::drain(
-            lv.id,
-            vec![DVec2::ZERO, DVec2::new(8.0, 0.0), DVec2::new(8.0, 4.0)],
-            DrainUse::Foul,
-        );
-        let de = Element::new("Run A", ElementKind::Site(s));
-        let id = de.id;
-        let t = Element::new(
-            "Tank",
-            ElementKind::Site(Site::tank(lv.id, DVec2::new(8.0, 6.0), TankUse::Septic)),
-        );
-        let m = Model::from_elements([lv, de, t]).unwrap();
-        let d = long_section(&m, id, 100.0);
-        let texts: Vec<&str> = d
-            .items
-            .iter()
-            .filter_map(|i| match i {
-                PlanItem::Text { text, .. } => Some(text.as_str()),
-                _ => None,
-            })
-            .collect();
-        for want in ["F1", "F3", "Invert level", "12.00"] {
-            assert!(texts.contains(&want), "{want} in {texts:?}");
-        }
-        let sch = crate::schedule::schedule_by(&m, creabim_core::ScheduleCategory::Drainage, false);
-        // three chambers and the tank
-        assert_eq!(sch.rows.len(), 4, "{:?}", sch.rows);
-        assert_eq!(sch.rows[0].cells[0], "F1");
-        assert!(sch.rows[3].cells[2].starts_with("Septic tank"));
-    }
-}
-
 /// A road gully: where it is, the way the road runs there, the level of
 /// its grating, and the surface water chamber it drains to (the drain,
 /// the chamber's number and where it is), if one is near.
@@ -1082,4 +969,117 @@ pub fn gully_meshes(model: &Model, s: &Site, r: &creabim_core::road::Road) -> Op
         m.append(&crate::scene::slab_mesh(&sq, g.cover + 0.01, 0.03));
     }
     Some(m)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use creabim_core::{Element, Level};
+
+    fn level() -> Element {
+        Element::new(
+            "Ground",
+            ElementKind::Level(Level {
+                elevation: 100.0,
+                height: 3.0,
+            }),
+        )
+    }
+
+    #[test]
+    fn a_drain_falls_from_its_head_under_the_ground() {
+        let lv = level();
+        let mut s = Site::drain(
+            lv.id,
+            vec![DVec2::ZERO, DVec2::new(16.0, 0.0)],
+            DrainUse::Foul,
+        );
+        if let SiteForm::Drain(d) = &mut s.form {
+            d.fall = 2.5;
+        }
+        let d = s.form.clone();
+        let SiteForm::Drain(d) = d else {
+            unreachable!()
+        };
+        let m = Model::from_elements([lv, Element::new("Drain", ElementKind::Site(s.clone()))])
+            .unwrap();
+        // no terrain: the ground is the level, 100
+        let l = drain_levels(&m, &s, &d);
+        assert!((l.invert[0] - 99.4).abs() < 1e-9);
+        assert!((l.invert[1] - 99.0).abs() < 1e-9);
+        let (c, at) = l.least_cover(&d).unwrap();
+        assert_eq!(at, 0);
+        assert!((c - 0.48).abs() < 1e-9, "{c}");
+        // its trench: 0.6 wide, from 0.71 to 1.11 deep, 16 long
+        let dig = drain_dig(&m, &s, &d);
+        assert!(dig.dug > 0.6 * 0.91 * 16.0, "{dig:?}");
+        assert!(dig.backfill > 0.0 && dig.backfill < dig.dug);
+        assert!((dig.deepest - (1.0 + 0.15 + 0.1)).abs() < 1e-9, "{dig:?}");
+        let meshes = drain_meshes(&m, &s, &d);
+        assert_eq!(meshes.len(), 2);
+        let lowest = meshes[0]
+            .0
+            .positions
+            .iter()
+            .map(|p| p[2])
+            .fold(f32::MAX, f32::min);
+        assert!((lowest as f64 - 98.99).abs() < 1e-3, "{lowest}");
+    }
+
+    #[test]
+    fn a_tank_is_dug_in_with_room_round_it() {
+        let lv = level();
+        let s = Site::tank(lv.id, DVec2::new(5.0, 5.0), TankUse::Septic);
+        let SiteForm::Tank(t) = s.form.clone() else {
+            unreachable!()
+        };
+        let m =
+            Model::from_elements([lv, Element::new("Tank", ElementKind::Site(s.clone()))]).unwrap();
+        let l = tank_levels(&m, &s, &t);
+        assert!((l.top - 99.7).abs() < 1e-9);
+        assert!((l.floor - (99.7 - 0.15 - 1.5)).abs() < 1e-9);
+        let dig = tank_dig(&m, &s, &t);
+        // 3.7 by 2.5, down 2.2 to under its floor and blinding
+        assert!((dig.dug - 3.7 * 2.5 * 2.2).abs() < 1e-9, "{dig:?}");
+        assert!(dig.backfill > 0.0);
+        let mut out = vec![];
+        tank_plan(&m, &mut out, ElementId::new(), &s, &t, true);
+        assert!(out
+            .iter()
+            .any(|i| matches!(i, PlanItem::Text { text, .. } if text == "Septic tank")));
+    }
+
+    #[test]
+    fn a_long_section_tables_each_chamber_and_a_schedule_lists_them() {
+        let lv = level();
+        let s = Site::drain(
+            lv.id,
+            vec![DVec2::ZERO, DVec2::new(8.0, 0.0), DVec2::new(8.0, 4.0)],
+            DrainUse::Foul,
+        );
+        let de = Element::new("Run A", ElementKind::Site(s));
+        let id = de.id;
+        let t = Element::new(
+            "Tank",
+            ElementKind::Site(Site::tank(lv.id, DVec2::new(8.0, 6.0), TankUse::Septic)),
+        );
+        let m = Model::from_elements([lv, de, t]).unwrap();
+        let d = long_section(&m, id, 100.0);
+        let texts: Vec<&str> = d
+            .items
+            .iter()
+            .filter_map(|i| match i {
+                PlanItem::Text { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        for want in ["F1", "F3", "Invert level", "12.00"] {
+            assert!(texts.contains(&want), "{want} in {texts:?}");
+        }
+        let sch = crate::schedule::schedule_by(&m, creabim_core::ScheduleCategory::Drainage, false);
+        // three chambers and the tank
+        assert_eq!(sch.rows.len(), 4, "{:?}", sch.rows);
+        assert_eq!(sch.rows[0].cells[0], "F1");
+        assert!(sch.rows[3].cells[2].starts_with("Septic tank"));
+    }
 }

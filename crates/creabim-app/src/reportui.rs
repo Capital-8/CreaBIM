@@ -528,6 +528,21 @@ impl CreaBimApp {
     }
 }
 
+/// What Report a problem says it does.
+const REPORT_LINE: &str = "CreaBIM saves one file to attach to a GitHub issue or an email: what it did lately, the steps that were slow, any crash, your settings, your system and graphics card. Nothing is sent anywhere.";
+
+/// Where the Report a problem card is.
+#[derive(Clone, Debug, Default)]
+pub(crate) enum ReportPhase {
+    #[default]
+    Ask,
+    /// The file is picked; written on the next frames.
+    Writing(std::path::PathBuf),
+    /// Saved here.
+    Saved(String),
+    Failed(String),
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -552,19 +567,4 @@ mod tests {
         let crc = u32::from_le_bytes([z[14], z[15], z[16], z[17]]);
         assert_eq!(crc, creabim_geom::raster::crc32(b"CreaBIM: 1.1.0"));
     }
-}
-
-/// What Report a problem says it does.
-const REPORT_LINE: &str = "CreaBIM saves one file to attach to a GitHub issue or an email: what it did lately, the steps that were slow, any crash, your settings, your system and graphics card. Nothing is sent anywhere.";
-
-/// Where the Report a problem card is.
-#[derive(Clone, Debug, Default)]
-pub(crate) enum ReportPhase {
-    #[default]
-    Ask,
-    /// The file is picked; written on the next frames.
-    Writing(std::path::PathBuf),
-    /// Saved here.
-    Saved(String),
-    Failed(String),
 }

@@ -120,7 +120,7 @@ pub fn text(
         // the bar as long as the line is on paper (owner after MU91: the
         // guessed length ran past the note's box)
         let wide = look.width(text) as f32;
-        let w = (look.size > 0.0 && wide > 0.0).then(|| wide * px / look.size as f32);
+        let w = (look.size > 0.0 && wide > 0.0).then_some(wide * px / look.size as f32);
         greek(painter, at, text, px, anchor, angle, color, w);
         return;
     }
