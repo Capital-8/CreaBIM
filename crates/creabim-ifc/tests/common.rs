@@ -147,10 +147,10 @@ fn load_bearing_is_not_guessed_for_an_element_whose_file_left_it_out() {
     assert_eq!(count(&one, "'LoadBearing',$,IFCBOOLEAN(.F.)"), 1);
 
     // drawn here beside them, it is worked out and written as before
-    let mut m = doc.model().clone();
-    m.insert(creabim_core::Element::new("New slab", slab.kind.clone()))
+    let new = creabim_core::Element::new("New slab", slab.kind.clone());
+    doc.commit(creabim_core::Transaction::new("Slab").insert(new))
         .unwrap();
-    assert_eq!(count(&out(&m), said), 2);
+    assert_eq!(count(&out(doc.model()), said), 2);
 }
 
 #[test]
