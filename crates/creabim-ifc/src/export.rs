@@ -110,6 +110,9 @@ struct Ctx {
     marks: HashMap<ElementId, String>,
     /// The project's phases; empty for a project without them.
     phases: Vec<creabim_core::phases::PhaseDef>,
+    /// The phases elements read from a file came with, by quoted GlobalId
+    /// ([`creabim_core::ifcdata::IfcData::phases_came`]).
+    phases_came: HashMap<String, creabim_core::ifcdata::Phases>,
 }
 
 /// The standard common property set of an IFC class that carries the
@@ -262,6 +265,16 @@ impl Ctx {
                 ),
             ],
         );
+        // as it came from its file: the Status the file gave goes back with
+        // its kept sets, a list whole, and one it didn't give isn't made up
+        // (#214)
+        let came = self
+            .w
+            .args_of(r)
+            .and_then(|a| self.phases_came.get(a.first()?).copied());
+        if came == Some((p.built, p.gone)) && p.option.is_none() && p.gone_option.is_none() {
+            return;
+        }
         // a class with no common set (furniture, spaces, curtain walls)
         // says it in Bonsai's EPset_Status, as Highland Haven does
         {
@@ -432,6 +445,12 @@ pub fn export_ifc4_with(
         products: HashMap::new(),
         marks: element_marks(model),
         phases: creabim_core::phases::list(model).to_vec(),
+        phases_came: model
+            .ifc_data()
+            .phases_came()
+            .into_iter()
+            .map(|(g, p)| (string(g), p))
+            .collect(),
     };
 
     // metres and radians, or the units the file came in (#169)

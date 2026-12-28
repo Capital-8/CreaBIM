@@ -136,7 +136,7 @@ pub fn import_ifc_with(
         .collect();
     let mut elements = std::mem::take(&mut imp.out);
     read_tags(&file, &mut elements);
-    read_phases(&file, &mut elements);
+    let phases_said = read_phases(&file, &mut elements);
     read_groups(&file, &mut elements);
     read_project_names(&file, &mut elements);
     // the common properties CreaBIM keeps as its own fields: a door's or
@@ -209,8 +209,28 @@ pub fn import_ifc_with(
         .map(|(id, m)| (id, m.ifc_guid()))
         .filter(|(_, g)| in_model.contains(g))
         .collect();
+    let meshes: HashMap<String, &creabim_core::FreeMesh> = model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            ElementKind::FreeMesh(m) => Some((e.id.ifc_guid(), m)),
+            _ => None,
+        })
+        .collect();
+    let mesh_guids: HashSet<String> = meshes.keys().cloned().collect();
     let (entities, rels, structure) =
-        kept::read_in_tied(&file, &in_model, &own_groups, scales, &tied);
+        kept::read_in_measured(&file, &in_model, &own_groups, scales, &tied, &mesh_guids);
+    // a mesh's quantities go back while its shape is as it came (#214)
+    for r in rels
+        .iter()
+        .filter(|r| r.class == "IFCRELDEFINESBYPROPERTIES")
+    {
+        for g in r.related.iter().filter_map(|t| t.strip_prefix('@')) {
+            if let Some(m) = meshes.get(g) {
+                data.by_guid.entry(g.to_string()).or_default().shape_print =
+                    Some(ifcdata::mesh_print(m));
+            }
+        }
+    }
     data.kept = entities;
     data.rels = rels;
     for (class, key) in [
@@ -241,6 +261,14 @@ pub fn import_ifc_with(
         .map(|e| e.id.ifc_guid())
         .collect();
     data.set_unstated("LoadBearing", &unstated);
+    // while an element's phases stay as they came, the file's own Status
+    // stands: its list as it wrote it, or nothing where it said nothing
+    let came: Vec<(String, creabim_core::ifcdata::Phases)> = phases_said
+        .iter()
+        .filter_map(|id| model.get(*id))
+        .map(|e| (e.id.ifc_guid(), (e.phase.built, e.phase.gone)))
+        .collect();
+    data.set_phases_came(&came);
     model.set_ifc_data(data);
     let mut fidelity = fidelity(&file, &model, imp.g.cuts);
     fidelity.insert(1.min(fidelity.len()), kept_line(&kept));
@@ -493,8 +521,13 @@ pub(crate) fn build_model(
 /// Demolished"); the standard `Status` of the common property sets
 /// (EXISTING, DEMOLISH, NEW), which gives Existing, Demolition and
 /// Proposed. A file that says nothing of the kind is left unphased.
-fn read_phases(f: &StepFile, elements: &mut Vec<Element>) {
+///
+/// Gives back the elements whose Status is the file's to say: those it
+/// gave one, and those it said nothing of (#214). One it only named a
+/// phase for has its Status worked out from that.
+fn read_phases(f: &StepFile, elements: &mut Vec<Element>) -> Vec<ElementId> {
     use creabim_core::phases::{self, PhaseDef, Phasing};
+    const UNMARKED: &str = "Not marked (IFC)";
     #[derive(Default)]
     struct Said {
         built: Option<String>,
@@ -586,7 +619,7 @@ fn read_phases(f: &StepFile, elements: &mut Vec<Element>) {
     }
     said.retain(|id, _| elements.iter().any(|e| e.id == *id && phases::phased(e)));
     if said.is_empty() {
-        return;
+        return vec![];
     }
     let named = said.values().any(|s| s.built.is_some() || s.gone.is_some());
     // the project's phases: as CreaBIM listed them, else from the names
@@ -658,7 +691,7 @@ fn read_phases(f: &StepFile, elements: &mut Vec<Element>) {
             0,
             PhaseDef {
                 id,
-                name: "Not marked (IFC)".into(),
+                name: UNMARKED.into(),
                 demolition: false,
             },
         );
@@ -699,8 +732,18 @@ fn read_phases(f: &StepFile, elements: &mut Vec<Element>) {
     }
     // nothing actually phased: leave the project as it was
     if !named && !elements.iter().any(|e| !e.phase.is_default()) {
-        return;
+        return vec![];
     }
+    let theirs: Vec<ElementId> = elements
+        .iter()
+        .filter(|e| phases::phased(e))
+        .filter(|e| {
+            said.get(&e.id).is_none_or(|s| {
+                s.status.is_some() || s.gone.is_none() && s.built.as_deref() == Some(UNMARKED)
+            })
+        })
+        .map(|e| e.id)
+        .collect();
     match elements.iter_mut().find_map(|e| match &mut e.kind {
         ElementKind::Project(p) => Some(p),
         _ => None,
@@ -714,6 +757,7 @@ fn read_phases(f: &StepFile, elements: &mut Vec<Element>) {
             elements.push(Element::new("Project", ElementKind::Project(info)));
         }
     }
+    theirs
 }
 
 /// Keep the file's groups (IfcGroup, not its kinds such as systems and

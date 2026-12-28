@@ -163,6 +163,16 @@ pub fn read_in(file: &StepFile, model: &Model, scales: super::measure::Scales) -
                 if !maps.is_empty() {
                     r.attrs.insert("@6".into(), format!("({})", maps.join(",")));
                 }
+                // and its quantities, which its shape gives (#214)
+                let sets: Vec<String> = e
+                    .arg(5)
+                    .refs()
+                    .filter(|s| file.get(*s).is_some_and(super::kept::has_quantities))
+                    .map(|s| format!("#{s}"))
+                    .collect();
+                if !sets.is_empty() {
+                    r.attrs.insert("@5".into(), format!("({})", sets.join(",")));
+                }
                 r.class = Some(e.class.clone());
                 r.type_print = Some(p.clone());
                 r.shape_print = Some(s.clone());
@@ -253,6 +263,26 @@ pub fn type_print(t: &creabim_core::ElementType) -> String {
 /// longer fit it (#171).
 pub fn shape_print(t: &creabim_core::ElementType) -> String {
     print_of(&serde_json::to_string(&t.params).unwrap_or_default())
+}
+
+/// A print of a mesh's shape, to a thousandth of a millimetre: not where
+/// it stands or how it is turned, which leave its quantities as they were
+/// (CreaBIM #214).
+pub fn mesh_print(m: &creabim_core::FreeMesh) -> String {
+    use std::fmt::Write;
+    let mut t = String::new();
+    for v in &m.mesh.vertices {
+        let _ = write!(t, "{:.6},{:.6},{:.6};", v.x, v.y, v.z);
+    }
+    let _ = write!(
+        t,
+        "{:?}{:?}{:.6}{}",
+        m.mesh.faces,
+        m.mesh.edges,
+        m.scale,
+        serde_json::to_string(&m.modifiers).unwrap_or_default()
+    );
+    print_of(&t)
 }
 
 fn print_of(text: &str) -> String {

@@ -51,6 +51,12 @@ fn is_content(class: &str) -> bool {
         || class.starts_with("IFCPROPERTYTEMPLATE")
 }
 
+/// A quantity set that holds something: an empty one, which IFC doesn't
+/// allow, is left out.
+pub fn has_quantities(e: &Entity) -> bool {
+    e.is("IFCELEMENTQUANTITY") && e.arg(5).refs().next().is_some()
+}
+
 /// Objects that did not come in but are kept, to carry the relationships
 /// they are an end of.
 fn keepable(class: &str) -> bool {
@@ -274,6 +280,19 @@ pub fn read_in_tied(
     scales: super::measure::Scales,
     materials: &HashMap<u64, String>,
 ) -> (Vec<KeptEntity>, Vec<KeptRel>, Counts) {
+    read_in_measured(file, model, groups, scales, materials, &HashSet::new())
+}
+
+/// [`read_in_tied`], with the quantity sets of the model's meshes
+/// (`meshes`, by GlobalId), which CreaBIM works out none for (#214).
+pub fn read_in_measured(
+    file: &StepFile,
+    model: &HashSet<String>,
+    groups: &HashSet<String>,
+    scales: super::measure::Scales,
+    materials: &HashMap<u64, String>,
+    meshes: &HashSet<String>,
+) -> (Vec<KeptEntity>, Vec<KeptRel>, Counts) {
     let schema = file
         .schemas
         .first()
@@ -333,6 +352,12 @@ pub fn read_in_tied(
             for m in e.arg(6).refs() {
                 k.keep(m);
             }
+            // and the quantities they give (#214)
+            for s in e.arg(5).refs() {
+                if file.get(s).is_some_and(has_quantities) {
+                    k.keep(s);
+                }
+            }
         }
     }
     let kept_object = |k: &Keeper, t: &str| {
@@ -351,10 +376,18 @@ pub fn read_in_tied(
             "IFCRELCONTAINEDINSPATIALSTRUCTURE" | "IFCRELDEFINESBYPROPERTIES"
         )
     };
+    // and between them the groups, which may hold only what the first keeps:
+    // an assembly, wherever the file wrote its parts (#214)
+    let group = |c: &str| c == "IFCRELASSIGNSTOGROUP";
     let order: Vec<u64> = ids
         .iter()
         .copied()
-        .filter(|id| !second(&file.entities[id].class))
+        .filter(|id| !second(&file.entities[id].class) && !group(&file.entities[id].class))
+        .chain(
+            ids.iter()
+                .copied()
+                .filter(|id| group(&file.entities[id].class)),
+        )
         .chain(
             ids.iter()
                 .copied()
@@ -394,10 +427,20 @@ pub fn read_in_tied(
             })
         };
         let only_kept_side = second(class);
+        // a mesh's quantities, which CreaBIM works out none of its own for
+        let measured = class == "IFCRELDEFINESBYPROPERTIES"
+            && file.get(relating_raw).is_some_and(has_quantities);
+        let mesh = |r: u64| {
+            measured
+                && file
+                    .get(r)
+                    .and_then(guid_of)
+                    .is_some_and(|g| meshes.contains(g))
+        };
         if only_kept_side
             && !related_raw
                 .iter()
-                .any(|r| k.kept.get(r).is_some_and(|x| x.guid.is_some()))
+                .any(|r| k.kept.get(r).is_some_and(|x| x.guid.is_some()) || mesh(*r))
         {
             continue;
         }
@@ -417,7 +460,10 @@ pub fn read_in_tied(
         };
         let mut related: Vec<String> = related_raw.iter().filter_map(|r| k.token(*r)).collect();
         if only_kept_side {
-            related.retain(|t| kept_object(&k, t));
+            related.retain(|t| {
+                kept_object(&k, t)
+                    || measured && t.strip_prefix('@').is_some_and(|g| meshes.contains(g))
+            });
         }
         if related.is_empty() || relating == "$" {
             continue;
