@@ -128,7 +128,7 @@ fn load_bearing_is_not_guessed_for_an_element_whose_file_left_it_out() {
         .expect("a slab")
         .clone();
     assert_eq!(
-        creabim_core::common::load_bearing(doc.model(), &slab),
+        creabim_core::common::common(doc.model(), &slab).load_bearing,
         Some((true, creabim_core::common::From::WorkedOut)),
         "CreaBIM still works it out for itself"
     );
