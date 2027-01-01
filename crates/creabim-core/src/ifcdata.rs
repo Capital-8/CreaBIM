@@ -88,6 +88,8 @@ pub struct Record {
     /// values stand.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub type_print: Option<String>,
+    /// For a mesh whose quantities the file gave: a print of its shape as
+    /// it came in; they go back while it still matches (CreaBIM #214).
     /// For a type read from a file: a print of what shapes it (its
     /// settings, not its name or description) as it came in. While that
     /// still matches, the type's shapes (`@6`, its RepresentationMaps, as
@@ -107,6 +109,9 @@ impl Record {
     }
 }
 
+/// The phases an element is built and taken down in, by id.
+pub type Phases = (Option<u32>, Option<u32>);
+
 /// Every object's record, by GlobalId; and the relationships and objects
 /// the file had that CreaBIM doesn't model (a wall's type when the wall
 /// came in as a mesh, an assembly, the opening a mesh door fills, a
@@ -123,7 +128,10 @@ pub struct IfcData {
     /// (`project`, `site`, `building`), which the export writes again, so
     /// what the file tied to them (Bonsai's sheets, to the project) finds
     /// them. Also the file's own units, as `unit.LENGTHUNIT` and the like
-    /// (see [`IfcData::file_unit`]).
+    /// (see [`IfcData::file_unit`]), and which objects it left a property
+    /// out for, as `unstated.LoadBearing` (see [`IfcData::unstated`]), and
+    /// the phases its elements came with, as `phases.came` (see
+    /// [`IfcData::phases_came`]).
     pub anchors: BTreeMap<String, String>,
 }
 
@@ -246,6 +254,57 @@ impl IfcData {
     pub fn set_file_unit(&mut self, kind: &str, unit: &FileUnit) {
         self.anchors
             .insert(format!("unit.{kind}"), unit.to_anchor());
+    }
+
+    /// Keep which objects the file gave no `prop` for (`LoadBearing`), by
+    /// GlobalId, so the export leaves out what CreaBIM would work out for
+    /// them (CreaBIM #215). Kept among the anchors, as the units are.
+    pub fn set_unstated(&mut self, prop: &str, guids: &[String]) {
+        let key = format!("unstated.{prop}");
+        if guids.is_empty() {
+            self.anchors.remove(&key);
+        } else {
+            self.anchors.insert(key, guids.join(" "));
+        }
+    }
+
+    /// The objects the file gave no `prop` for, by GlobalId.
+    pub fn unstated(&self, prop: &str) -> std::collections::HashSet<&str> {
+        self.anchors
+            .get(&format!("unstated.{prop}"))
+            .map(|l| l.split(' ').collect())
+            .unwrap_or_default()
+    }
+
+    /// Keep the phases elements came with, built and taken down (by
+    /// GlobalId), where the file's own Status, or its silence, is to stand
+    /// while they are the same (CreaBIM #214).
+    pub fn set_phases_came(&mut self, came: &[(String, Phases)]) {
+        let id = |p: Option<u32>| p.map_or_else(|| "-".to_string(), |p| p.to_string());
+        if came.is_empty() {
+            self.anchors.remove("phases.came");
+            return;
+        }
+        let list: Vec<String> = came
+            .iter()
+            .map(|(g, (built, gone))| format!("{g}:{}:{}", id(*built), id(*gone)))
+            .collect();
+        self.anchors.insert("phases.came".into(), list.join(" "));
+    }
+
+    /// The phases elements came with, built and taken down, by GlobalId.
+    pub fn phases_came(&self) -> std::collections::HashMap<&str, Phases> {
+        let Some(list) = self.anchors.get("phases.came") else {
+            return Default::default();
+        };
+        list.split(' ')
+            .filter_map(|e| {
+                let mut parts = e.split(':');
+                let guid = parts.next()?;
+                let built = parts.next()?.parse().ok();
+                Some((guid, (built, parts.next()?.parse().ok())))
+            })
+            .collect()
     }
 
     /// Kept entity `id`.
@@ -508,5 +567,27 @@ mod tests {
         );
         let other = Element::new("x", ElementKind::Project(Default::default()));
         assert!(of(&m, &other).is_none());
+    }
+
+    #[test]
+    fn what_a_file_left_out_is_kept_by_property() {
+        let mut d = IfcData::default();
+        assert!(d.unstated("LoadBearing").is_empty());
+        d.set_unstated("LoadBearing", &["a".into(), "b".into()]);
+        assert!(d.unstated("LoadBearing").contains("b"));
+        assert!(d.unstated("IsExternal").is_empty());
+        d.set_unstated("LoadBearing", &[]);
+        assert!(d.is_empty(), "nothing left out keeps nothing");
+    }
+
+    #[test]
+    fn the_phases_elements_came_with_read_back() {
+        let mut d = IfcData::default();
+        assert!(d.phases_came().is_empty());
+        d.set_phases_came(&[("a".into(), (None, Some(2))), ("b".into(), (Some(4), None))]);
+        assert_eq!(d.phases_came()["a"], (None, Some(2)));
+        assert_eq!(d.phases_came()["b"], (Some(4), None));
+        d.set_phases_came(&[]);
+        assert!(d.is_empty());
     }
 }

@@ -90,6 +90,69 @@ fn one_wall_set_external_keeps_it_and_its_neighbours_are_worked_out() {
     );
 }
 
+/// CreaBIM #215: a file that doesn't say whether an element bears comes
+/// back without CreaBIM's guess, whatever its material becomes; one that
+/// says keeps it, and so does one set, or drawn, here.
+#[test]
+fn load_bearing_is_not_guessed_for_an_element_whose_file_left_it_out() {
+    let said = "'LoadBearing',$,IFCBOOLEAN(";
+    let out = |m: &creabim_core::Model| export_ifc4(m, &ExportOptions::default());
+    let own = out(&starter_house());
+    let n = count(&own, said);
+    assert!(n > 1, "drawn here, it is worked out and written");
+    // the file says: every one comes back
+    let back = import_ifc(&own).unwrap();
+    assert_eq!(count(&out(&back.model), said), n);
+
+    // the same file, not saying
+    let silent = own.replace("'LoadBearing',$,", "'SomeNote',$,");
+    let back = import_ifc(&silent).unwrap();
+    assert_eq!(count(&out(&back.model), said), 0);
+
+    // its materials all renamed to one that bears: still not said
+    let mut doc = Document::from_model(back.model);
+    let materials: Vec<_> = doc
+        .model()
+        .iter()
+        .filter(|e| matches!(e.kind, ElementKind::Material(_)))
+        .map(|e| e.id)
+        .collect();
+    for m in materials {
+        doc.edit(m, "Rename", |e| e.name = format!("Concrete {}", e.name))
+            .unwrap();
+    }
+    let slab = doc
+        .model()
+        .iter()
+        .find(|e| matches!(e.kind, ElementKind::Slab(_)))
+        .expect("a slab")
+        .clone();
+    assert_eq!(
+        creabim_core::common::common(doc.model(), &slab).load_bearing,
+        Some((true, creabim_core::common::From::WorkedOut)),
+        "CreaBIM still works it out for itself"
+    );
+    assert_eq!(count(&out(doc.model()), said), 0);
+
+    // set here, it is written
+    doc.edit(slab.id, "Load-bearing", |e| {
+        e.ratings = Some(Box::new(creabim_core::construction::Ratings {
+            load_bearing: Some(false),
+            ..Default::default()
+        }))
+    })
+    .unwrap();
+    let one = out(doc.model());
+    assert_eq!(count(&one, said), 1);
+    assert_eq!(count(&one, "'LoadBearing',$,IFCBOOLEAN(.F.)"), 1);
+
+    // drawn here beside them, it is worked out and written as before
+    let new = creabim_core::Element::new("New slab", slab.kind.clone());
+    doc.commit(creabim_core::Transaction::new("Slab").insert(new))
+        .unwrap();
+    assert_eq!(count(&out(doc.model()), said), 2);
+}
+
 #[test]
 fn nothing_unknown_is_written_as_a_guess() {
     // no rooms: External is not known, so not written; nothing declared,
